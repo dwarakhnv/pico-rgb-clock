@@ -1,0 +1,89 @@
+# CLOCK LED
+- Raspberry Pi Pico 2 W
+- WS2812b LED Strip lights - 300 LEDs
+- Data driven directly from GP0 at 3.3 V (tested OK). An SN74AHCT125N level shifter is an optional fallback, see WIRING.md section 6.
+- DC 5V 10A Power Supply
+- Using a 4 digit - 7 segment per digit setup with a line after the 2nd digit to use as a colon or as a divider if needed. 
+
+## Functions
+1. Pico when not connected to WiFi to broadcast it's own wifi network to show a HTML page to intake WIFI details. 
+2. Pico when connected to WiFi to have a webpage HTML servable which has a list of options. 
+    - Timezone, Time Format (24H/12H), Timer (MM:SS), Stop Watch (MM:SS), color profile (solid / gradient / 9 animated patterns), animation speed, and a Playground to light individual segments for testing.
+
+## Wiring
+See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
+
+## Files (copy all `.py` files to the Pico's root)
+| File | Purpose |
+|---|---|
+| `config.py` | **Edit this**: LED pin, LEDs per segment, wiring order, colon size, power budget, AP name/password |
+| `segment_mapping.py` | Builds the LED index tables + 7-segment font from `config.py`. Run `python segment_mapping.py` on your PC to preview the layout |
+| `display.py` | WS2812B driver: colour patterns (solid, gradient, rainbows, fire, twinkle ...), brightness, current limiting |
+| `clock_app.py` | Clock, timer, stopwatch and status messages |
+| `timekeeping.py` | NTP sync, timezone table, US/EU/AU/NZ daylight-saving rules |
+| `settings.py` | Saves preferences (`settings.json`) and WiFi credentials (`wifi.json`) |
+| `wifi_manager.py` | Joins WiFi, or broadcasts a setup network with a captive-portal DNS |
+| `ha_link.py` / `homeassistant.py` | Home Assistant: MQTT client + auto-discovery / what the clock offers |
+| `boot.py` / `ota.py` / `ca_certs.py` | GitHub updates: safe swap at start-up, download, GitHub's certificates |
+| `web_server.py` | Setup page and control page |
+| `main.py` | Runs on boot and ties it all together |
+| `test_wiring.py` | Run manually to light each segment in turn and check the wiring |
+
+## Getting it onto the Pico
+1. Hold **BOOTSEL**, plug the Pico 2 W into USB, and drag the **MicroPython UF2 for
+   "Raspberry Pi Pico 2 W"** (from micropython.org/download/RPI_PICO2_W) onto the
+   `RP2350` drive.
+2. In VS Code install the **MicroPico** extension (`paulober.pico-w-go`), open the
+   `clock_led` folder, and use *MicroPico: Upload project to Pico*.
+3. First power-up with the strip: run `test_wiring.py` and check each segment lights
+   where it says. Fix `config.py` if not.
+
+## First boot
+1. The clock shows `8888` with a fast rainbow sweeping left to right while it starts up, then ` AP ` (no WiFi saved yet).
+2. On your phone join **RGB-Clock-Setup** (password `rgbclock`). The setup page should
+   pop up; otherwise open http://192.168.4.1.
+3. Pick your network, enter the password, save. The clock joins it and shows
+   `IP` and the last number of its IP address (e.g. `42`).
+4. Open `http://<your-network>.42` (or http://rgbclock.local) for the control page.
+
+If the saved WiFi is unreachable (e.g. router still booting after a power cut) the
+clock opens the setup network and keeps retrying the saved one every 45 seconds.
+Until the time has synced from the internet the clock shows `--:--`.
+
+If the WiFi drops later, the clock keeps showing the time, retries for as long as it
+takes, and opens the setup network too after a minute, in case the details changed.
+
+## Home Assistant (and Google Home)
+
+1. On the server, in the `HomeAssistant_Docker` folder, add a broker login for the clock:
+   ```bash
+   docker compose run --rm mosquitto mosquitto_passwd /mosquitto/data/passwd rgbclock
+   ```
+   ```bash
+   docker compose restart mosquitto
+   ```
+2. On the clock's web page, **Home Assistant**: enter the server's IP address, port
+   1883, user `rgbclock` and that password. **RGB Clock** then appears in Home Assistant.
+3. Google Home gets it from Home Assistant, not from the clock.
+
+Home Assistant gets: on/off, brightness, colour, pattern, speed, display mode, night
+dimming, timer, stopwatch, scenes such as *Clock timer 5 minutes*, and firmware updates.
+
+## Updating from GitHub
+
+The files of this folder are the top level of a **public** GitHub repo, named in
+`config.py` (`GITHUB_REPO = "user/repo"`). To update: push to `main`, then press
+**Check for updates** → **Update now** on the web page, or **Install** in Home
+Assistant. Nothing updates by itself.
+
+- The Pico compares every program file with the repo by checksum and downloads only
+  what differs. It checks each download before touching anything.
+- `boot.py` swaps the files in at the restart. The new version must run without
+  errors and be on WiFi for 30 seconds within 3 minutes. If it doesn't manage that in
+  two starts, the old version is put back.
+- Never updated this way: `boot.py`,
+  MicroPython itself, and `wifi.json` / `mqtt.json` / `settings.json`, which stay on
+  the Pico and must never be committed.
+- Files deleted from the repo stay on the Pico, unused.
+- Editing `config.py` on the Pico only? The next update overwrites it. Change it in
+  the repo.
