@@ -1,6 +1,7 @@
 # main.py - runs automatically when the Pico boots.
 #
-#   1. the display starts with the boot rainbow
+#   1. everything slow is loaded, then the start-up rainbow sweeps in. (Loading
+#      it during the rainbow would make that stutter.)
 #   2. saved WiFi?  -> join it and get the time
 #      otherwise    -> open the "RGB-Clock-Setup" network with the setup page
 #   3. background tasks keep WiFi alive, fall back to setup, and rejoin. The
@@ -76,22 +77,44 @@ render_errors = 0
 
 async def render_loop(app):
     global render_errors
+    frame_ms = 1000 // config.TARGET_FPS
     while True:
+        t0 = ticks_ms()
         try:
-            app.tick_wifi()
-            app.render()
-            app.save_if_due()
+            app.tick()
         except Exception as e:      # never let a drawing bug kill the clock
             render_errors += 1
             if render_errors <= 3:
                 log("render error: %r" % e, e)
         if wdt:
             wdt.feed()
-        await asyncio.sleep_ms(20)
+        await asyncio.sleep_ms(max(1, frame_ms - ticks_diff(ticks_ms(), t0)))
+
+
+def preload():
+    """Load the rest of the program and switch the WiFi chip on. Returns the
+    WifiManager, or None: a problem here must not stop the LEDs from starting."""
+    wifi = None
+    try:
+        from wifi_manager import WifiManager
+        wifi = WifiManager(log=log)
+        wifi.sta.active(True)
+    except Exception as e:
+        log("WiFi failed to start: %r" % e, e)
+    for name in ("web_server", "ha_link", "homeassistant", "updater"):
+        if wdt:
+            wdt.feed()
+        try:
+            __import__(name)
+        except Exception as e:
+            log("%s failed to load: %r" % (name, e), e)
+    gc.collect()
+    if wdt:
+        wdt.feed()
+    return wifi
 
 
 async def main():
-    started = ticks_ms()
     print("[boot] RGB Clock starting")
     if machine.reset_cause() == machine.WDT_RESET:
         # The chip reports an ordinary software restart the same way.
@@ -101,17 +124,25 @@ async def main():
     s = settings.load()
     display = ClockDisplay()
     app = ClockApp(display, s)
-    print("[boot] strip: %d LEDs on GP%d" % (display.layout.led_count, config.LED_PIN))
+    o = display.strips.outputs[0]
+    print("[boot] strip: %d LEDs on GP%d (%s), smooth %s" % (
+        o.count, o.pin, o.driver, "on" if display.strips.smooth else "OFF"))
+    if o.error:
+        log("LED driver note: %s" % o.error)
 
-    app.booting = config.BOOT_ANIMATION
     arm_watchdog()
+    wifi = preload()
+    app.booting = config.BOOT_ANIMATION
+    started = ticks_ms()
     asyncio.create_task(render_loop(app))
-    await asyncio.sleep_ms(0)
+    # Joining WiFi blocks for a moment here and there: let the sweep finish first.
+    if app.booting:
+        await asyncio.sleep_ms(config.INTRO_SWEEP_MS + 200)
 
-    # Imported here so a WiFi problem can't stop the LEDs from initialising.
-    from wifi_manager import WifiManager
     from web_server import WebServer
-    wifi = WifiManager(log=log)
+    if wifi is None:
+        from wifi_manager import WifiManager
+        wifi = WifiManager(log=log)
     creds = settings.load_wifi()
     print("[boot] saved WiFi:", creds[0] if creds else "none")
     ip = await wifi.boot()
@@ -130,7 +161,7 @@ async def main():
     if left > 0:
         await asyncio.sleep_ms(left)
     app.wifi = wifi                     # shows " AP " or the IP address from here
-    app.booting = False
+    app.boot_done()
 
     # Extras: never in the way of the clock
     try:

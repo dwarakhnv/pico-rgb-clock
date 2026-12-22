@@ -1,14 +1,83 @@
-# clock_app.py - what to show: clock, timer, stopwatch and status messages.
+# clock_app.py - what to show: clock, timer, stopwatch and status messages, and
+# in which look.
+#
+# A "look" is on/off, brightness, pattern, speed, both colours and the gradient
+# direction.
+#   self.day    the normal look (saved to flash, except on/off)
+#   self.live   only while night mode is active: a temporary copy of the night
+#               look. Changes made during the night go here, so the normal look
+#               comes back untouched when night mode ends.
+#
+# Cycle mode changes the normal look every so often. It waits while night mode
+# is active, while the display is off and in the playground.
 
 import config
+import settings as settings_mod
 import timekeeping
+from display import PATTERN_FN, IGNORES_COLOR1
 from timekeeping import ticks_ms, ticks_diff, ticks_add
 
 MAX_SECONDS = 99 * 60 + 59      # MM:SS display limit
+SAVE_DELAY_MS = 3000            # batch slider drags into one flash write
+MAX_FAVORITES = 20
+MAX_NAME = 30
+MAX_CYCLE_ITEMS = 50
+MAX_CYCLE_MINUTES = 24 * 60
 
-# Patterns that don't use colour 1 - setting a colour switches these to solid.
-COLOR_IGNORING_PATTERNS = ("rainbow", "rainbow_vertical", "rainbow_digits",
-                           "color_cycle", "fire")
+STYLE_KEYS = ("pattern", "speed", "color1", "color2", "gradient_dir")   # = a favourite
+LOOK_KEYS = ("on", "brightness") + STYLE_KEYS
+CYCLE_KEYS = ("speed", "color1", "color2", "gradient_dir")
+# Their names in settings.json, which older versions can still read.
+DAY_NAMES = {"brightness": "brightness", "pattern": "color_mode", "speed": "speed",
+             "color1": "color1", "color2": "color2", "gradient_dir": "gradient_dir"}
+NIGHT_NAMES = {"on": "night_on", "brightness": "night_brightness",
+               "pattern": "night_pattern", "speed": "night_speed",
+               "color1": "night_color1", "color2": "night_color2",
+               "gradient_dir": "night_dir"}
+
+
+def _minutes(hhmm):
+    """'22:30' -> 1350. Raises ValueError if it isn't a time."""
+    h, m = str(hhmm).split(":")
+    h, m = int(h), int(m)
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise ValueError("bad time")
+    return h * 60 + m
+
+
+def _clean(k, v):
+    """Checked value for a look key. Raises ValueError/TypeError if bad."""
+    if k == "on":
+        return bool(v)
+    if k == "brightness":
+        return max(1, min(100, int(v)))
+    if k == "speed":
+        return max(1, min(10, int(v)))
+    if k == "pattern":
+        if v in PATTERN_FN:
+            return v
+    elif k == "gradient_dir":
+        if v in ("horizontal", "vertical"):
+            return v
+    elif k in ("color1", "color2"):
+        v = str(v)
+        if len(v) == 7 and v[0] == "#":
+            int(v[1:], 16)
+            return v.lower()
+    raise ValueError(k)
+
+
+def _apply_look(target, d, keys=LOOK_KEYS):
+    """Copy the valid look values of d into target. Returns the keys set."""
+    done = []
+    for k in keys:
+        if k in d:
+            try:
+                target[k] = _clean(k, d[k])
+                done.append(k)
+            except (ValueError, TypeError):
+                pass
+    return done
 
 
 def _mmss(seconds):
@@ -113,8 +182,13 @@ class Stopwatch:
         return "paused" if self.elapsed_ms else "ready"
 
 
+DAY_DEFAULTS = {"on": True, "brightness": 40, "pattern": "solid", "speed": 5,
+                "color1": "#ff5a00", "color2": "#0050ff", "gradient_dir": "horizontal"}
+
+
 class ClockApp:
     MODES = ("clock", "timer", "stopwatch", "playground")
+    MAX_FAVORITES = MAX_FAVORITES
 
     def __init__(self, display, settings):
         self.display = display
@@ -125,22 +199,39 @@ class ClockApp:
         self.status = None              # persistent text, e.g. " AP "
         self._flash = []                # queue of (text, duration_ms)
         self._flash_until = None
-        self._last = None
         self.booting = False            # rainbow "8888" while starting up
         self.paint = {}                 # playground: segment id -> paint
         self._paint_items = []
-        self._paint_animated = False
-        self._paint_ver = 0
-        self.power = True               # False = display off (Home Assistant "off")
         self.wifi = None                # set by main.py once booted
         self.ha = None
         self.updater = None
         self._shown_ip = None
         self._dirty_at = None           # unsaved changes since
-        self.night = False              # True while night dimming is active
-        self._night_sec = None          # last second the night check ran
-        display.apply_settings(settings)
-        self._update_night(force=True)
+        self.fav_ver = 0                # goes up when the favourites change
+
+        self.day = dict(DAY_DEFAULTS)
+        _apply_look(self.day, {k: settings[n] for k, n in DAY_NAMES.items()})
+        self.live = None                # the night look while night mode is active
+        self._manual = None     # night button: True/False, None = follow schedule
+        self._sched = None      # last schedule result, None = time unknown
+        self._night_at = None
+
+        self._cycle_at = None           # last tick_cycle()
+        self._cycle_ms = 0              # how long the current item has been showing
+        self._cycle_pos = -1            # its place in the list, -1 = none yet
+        settings["favorites"] = [f for f in settings["favorites"] if self._valid(f)]
+        c = settings["cycle"]
+        c["items"] = self._cycle_items(c["items"])
+        c["minutes"] = max(1, min(MAX_CYCLE_MINUTES, c["minutes"]))
+        display.apply(self.day)
+
+    def tick(self):
+        """Everything that has to happen regularly, called for every frame."""
+        self.tick_wifi()
+        self.tick_night()
+        self.tick_cycle()
+        self.render()
+        self.save_if_due()
 
     def tick_wifi(self):
         """" AP " while waiting to be set up, and the address when WiFi joins.
@@ -151,188 +242,401 @@ class ClockApp:
         self.status = " AP " if w.state == "setup" and not timekeeping.synced else None
         if w.ip and w.ip != self._shown_ip:
             self._shown_ip = w.ip
-            self.flash("IP  ", 1000)
+            self.flash("IP  ", 1200)
             self.flash("%4s" % w.ip.split(".")[-1], 3000)
 
-    # ------------------------------------------------------------ control
+    def boot_done(self):
+        """Fade from the start-up rainbow into the clock."""
+        if self.booting:
+            self.booting = False
+            self.display.soften(400)
+
+    # ------------------------------------------------------------ saving
+    def _changed(self):
+        self._dirty_at = ticks_ms()
+
     def save_if_due(self):
         """Batch quick changes (a dragged slider) into one flash write."""
-        if self._dirty_at is not None and ticks_diff(ticks_ms(), self._dirty_at) > 3000:
-            self.flush()
+        if self._dirty_at is not None and ticks_diff(ticks_ms(), self._dirty_at) > SAVE_DELAY_MS:
+            self.save()
+
+    def save(self):
+        self._dirty_at = None
+        for k, n in DAY_NAMES.items():
+            self.settings[n] = self.day[k]
+        settings_mod.save(self.settings)
 
     def flush(self):
+        """Write pending changes now (before a reboot)."""
         if self._dirty_at is not None:
-            import settings as settings_mod
-            self._dirty_at = None
-            settings_mod.save(self.settings)
+            self.save()
 
-    def update_settings(self, s):
-        self.settings = s
-        self.display.apply_settings(s)
-        self._update_night(force=True)
-        self._last = None               # force redraw
+    # ------------------------------------------------------------ the look
+    def look(self):
+        """The look in effect right now."""
+        return self.live if self.live is not None else self.day
 
-    # ------------------------------------------------------------ night dimming
+    @property
+    def power(self):
+        return self.look()["on"]
+
+    def update(self, d, fav=None):
+        """Apply a dict of changes to the look. Unknown keys and bad values are
+        ignored. During night mode they last until it ends.
+        fav: the id, when d comes from a favourite."""
+        done = _apply_look(self.look(), d)
+        if self.live is None:
+            self._cycle_changed(done, fav)
+            self._changed()
+        self.display.apply(self.look())
+
+    def set_options(self, d):
+        """Time zone and how the time is shown."""
+        s = self.settings
+        if timekeeping.is_timezone(d.get("tz")):
+            s["tz"] = d["tz"]
+        if d.get("hour_format") in (12, 24):
+            s["hour_format"] = d["hour_format"]
+        for k in ("leading_zero", "colon_blink"):
+            if k in d:
+                s[k] = bool(d[k])
+        self._changed()
+        self.tick_night(force=True)
+
+    # ------------------------------------------------------------ favourites
     @staticmethod
-    def _minutes(hhmm, default):
+    def _valid(f):
+        return (isinstance(f, dict) and isinstance(f.get("id"), int)
+                and isinstance(f.get("name"), str) and f.get("pattern") in PATTERN_FN)
+
+    def _favorite(self, i):
+        for f in self.settings["favorites"]:
+            if f["id"] == i:
+                return f
+        return None
+
+    def favorite(self, d):
+        """{"action": "add", "name", ...}     save a new favourite
+        {"action": "edit", "id", "name", ...}
+              ... = pattern, speed, color1, color2, gradient_dir. Anything left
+              out comes from the current look (add) or stays as it is (edit).
+        {"action": "apply" | "delete", "id"}
+        Returns an error message or None."""
+        favs = self.settings["favorites"]
+        act = d.get("action")
+        name = str(d.get("name") or "").strip()[:MAX_NAME]
+        if act == "add":
+            if not name:
+                return "Give the favourite a name"
+            if len(favs) >= MAX_FAVORITES:
+                return "Favourites are full (%d)" % MAX_FAVORITES
+            i = 1                               # lowest free number
+            while self._favorite(i):
+                i += 1
+            look = self.look()
+            fav = {k: look[k] for k in STYLE_KEYS}
+            fav["id"] = i
+            fav["name"] = name
+            _apply_look(fav, d, STYLE_KEYS)
+            favs.append(fav)
+        else:
+            fav = self._favorite(d.get("id"))
+            if fav is None:
+                return "That favourite no longer exists"
+            if act == "apply":
+                self.update({k: fav[k] for k in STYLE_KEYS if k in fav}, fav["id"])
+                return None
+            if act == "edit":
+                if "name" in d and not name:
+                    return "Give the favourite a name"
+                fav["name"] = name or fav["name"]
+                _apply_look(fav, d, STYLE_KEYS)
+            elif act == "delete":
+                favs.remove(fav)
+                c = self.settings["cycle"]      # its number may be used again
+                self._set_cycle_items([i for i in c["items"] if i != fav["id"]])
+            else:
+                return "unknown action"
+        self.fav_ver += 1
+        self.save()
+        return None
+
+    # ------------------------------------------------------------ night mode
+    def _night_look(self):
+        s = self.settings
+        look = {k: s[n] for k, n in NIGHT_NAMES.items()}
+        if look["pattern"] not in PATTERN_FN:           # "same"
+            for k in STYLE_KEYS:
+                look[k] = self.day[k]
+        return look
+
+    def night_config(self):
+        s = self.settings
+        d = {k: s[n] for k, n in NIGHT_NAMES.items()}
+        for k in ("enabled", "start", "end"):
+            d[k] = s["night_" + k]
+        return d
+
+    def set_night(self, d):
+        """Change the night schedule / night look. "pattern" can be "same".
+        "active": true/false is the manual button."""
+        s = self.settings
+        new = {}
+        changed = _apply_look(new, d)
+        if d.get("pattern") == "same":
+            new["pattern"] = "same"
+            changed.append("pattern")
+        for k in changed:
+            s[NIGHT_NAMES[k]] = new[k]
+        save = bool(changed)
+        if "enabled" in d:
+            s["night_enabled"] = bool(d["enabled"])
+            save = True
+        for k in ("start", "end"):
+            if k in d:
+                try:
+                    m = _minutes(d[k])
+                    s["night_" + k] = "%02d:%02d" % (m // 60, m % 60)
+                    save = True
+                except (ValueError, TypeError):
+                    pass
+        if save:
+            self._changed()
+        # Editing the night look while it is showing: show the edit too.
+        if self.live is not None and changed:
+            look = self._night_look()
+            style = any(k in STYLE_KEYS for k in changed)
+            for k in LOOK_KEYS:
+                if k in changed or (style and k in STYLE_KEYS):
+                    self.live[k] = look[k]
+            self.display.apply(self.live)
+        if "active" in d:
+            self._manual = bool(d["active"])
+        self.tick_night(force=True)
+
+    def _scheduled(self):
+        """Should the schedule have night mode on now? None = time unknown."""
+        s = self.settings
+        if not s["night_enabled"]:
+            return False
+        if not timekeeping.synced:
+            return None
         try:
-            h, m = hhmm.split(":")
-            h, m = int(h), int(m)
-            if 0 <= h < 24 and 0 <= m < 60:
-                return h * 60 + m
-        except (ValueError, AttributeError):
-            pass
-        return default
-
-    def is_night_time(self):
-        s = self.settings
-        if not s.get("night_enabled") or not timekeeping.synced:
+            start, end = _minutes(s["night_start"]), _minutes(s["night_end"])
+        except ValueError:
             return False
-        start = self._minutes(s.get("night_start"), 22 * 60)
-        end = self._minutes(s.get("night_end"), 7 * 60)
-        if start == end:
-            return False
-        h, m, _ = timekeeping.local_hms(s["tz"])
+        h, m, _s = timekeeping.local_hms(s["tz"])
         now = h * 60 + m
-        if start < end:                     # e.g. 01:00 -> 06:00
+        if start <= end:                    # e.g. 01:00 -> 06:00 (equal = never)
             return start <= now < end
-        return now >= start or now < end    # crosses midnight, e.g. 22:00 -> 07:00
+        return now >= start or now < end    # crosses midnight
 
-    def effective_brightness(self):
-        s = self.settings
-        b = int(s["brightness"])
-        if self.night:
-            b = min(b, int(s.get("night_brightness", 20)))
-        return b
-
-    def _update_night(self, now=None, force=False):
-        """Called from render(); re-checks the clock at most once a second."""
-        sec = (ticks_ms() if now is None else now) // 1000
-        if not force and sec == self._night_sec:
+    def tick_night(self, force=False):
+        now = ticks_ms()
+        if not force and self._night_at is not None and 0 <= ticks_diff(now, self._night_at) < 1000:
             return
-        self._night_sec = sec
-        self.night = self.is_night_time()
-        b = self.effective_brightness()
-        if b != self.display.brightness:
-            self.display.set_brightness(b)
-            self._last = None
+        self._night_at = now
+        sched = self._scheduled()
+        # The manual button wins until the schedule next starts or ends.
+        if self._sched is not None and sched is not None and sched != self._sched \
+                and not force:
+            self._manual = None
+        if sched is not None:
+            self._sched = sched
+        if self._manual is not None and self._manual == sched:
+            self._manual = None
+        night = self._manual if self._manual is not None else bool(sched)
+        if night and self.live is None:
+            self.live = self._night_look()
+            self.display.apply(self.live)
+        elif not night and self.live is not None:
+            self.live = None
+            self.display.apply(self.day)
 
+    # ------------------------------------------------------------ cycle mode
+    def _cycle_items(self, items):
+        """The valid ones of a list of pattern keys and favourite ids."""
+        good = []
+        for i in items:
+            ok = self._favorite(i) if isinstance(i, int) else \
+                isinstance(i, str) and i in PATTERN_FN
+            if ok and i not in good:
+                good.append(i)
+        return good[:MAX_CYCLE_ITEMS]
+
+    def _set_cycle_items(self, items):
+        c = self.settings["cycle"]
+        pos = self._cycle_pos
+        now = c["items"][pos] if 0 <= pos < len(c["items"]) else None
+        c["items"] = items
+        if now in items:
+            self._cycle_pos = items.index(now)
+        elif now is not None:
+            self._cycle_pos = pos - 1       # it was removed: carry on from there
+        if not items:
+            c["enabled"] = False
+
+    def set_cycle(self, d):
+        """{"enabled": bool, "minutes": 1..1440, "items": [pattern | favourite id],
+        "next": true}. Returns an error message or None."""
+        c = self.settings["cycle"]
+        items = c["items"]
+        if isinstance(d.get("items"), list):
+            items = self._cycle_items(d["items"])
+        if d.get("enabled") and not items:
+            return "Add at least one pattern or favourite first"
+        if items != c["items"]:
+            self._set_cycle_items(items)
+        try:
+            c["minutes"] = max(1, min(MAX_CYCLE_MINUTES, int(float(d["minutes"]))))
+        except (KeyError, ValueError, TypeError):
+            pass
+        if "enabled" in d and bool(d["enabled"]) != c["enabled"]:
+            c["enabled"] = bool(d["enabled"])
+            if c["enabled"]:
+                for k in CYCLE_KEYS:
+                    c[k] = self.day[k]
+                self._cycle_pos = -1
+                self._cycle_ms = MAX_CYCLE_MINUTES * 60000      # first one at once
+        if d.get("next") and c["enabled"]:
+            self._cycle_ms = MAX_CYCLE_MINUTES * 60000
+        self._changed()
+        self.tick_cycle(force=True)
+        return None
+
+    def _cycle_changed(self, done, fav):
+        """Someone picked something by hand while cycling: it stays for a full
+        turn, and the cycle carries on after it if it is in the list."""
+        c = self.settings["cycle"]
+        if not c["enabled"]:
+            return
+        if fav is None:
+            for k in CYCLE_KEYS:
+                if k in done:
+                    c[k] = self.day[k]
+        for k in done:
+            if k not in ("on", "brightness", "speed"):
+                self._cycle_ms = 0
+        item = fav
+        if fav is None and "pattern" in done:
+            item = self.day["pattern"]
+        if item in c["items"]:
+            self._cycle_pos = c["items"].index(item)
+
+    def cycle_paused(self):
+        """Why the cycle is waiting: "night", "off", "playground" or None."""
+        if self.live is not None:
+            return "night"
+        if not self.day["on"]:
+            return "off"
+        return "playground" if self.mode == "playground" else None
+
+    def tick_cycle(self, force=False):
+        now = ticks_ms()
+        if self._cycle_at is None:
+            self._cycle_at = now
+        dt = ticks_diff(now, self._cycle_at)
+        if not force and 0 <= dt < 500:
+            return
+        self._cycle_at = now
+        c = self.settings["cycle"]
+        if self.booting or not c["enabled"] or not c["items"] or self.cycle_paused():
+            return
+        self._cycle_ms += max(0, dt)
+        if self._cycle_ms < c["minutes"] * 60000:
+            return
+        self._cycle_ms = 0
+        self._cycle_pos = (self._cycle_pos + 1) % len(c["items"])
+        item = c["items"][self._cycle_pos]
+        look = {k: c[k] for k in CYCLE_KEYS}
+        if isinstance(item, int):
+            look.update(self._favorite(item))
+        else:
+            look["pattern"] = item
+        _apply_look(self.day, look, STYLE_KEYS)
+        # Not saved: writing to flash at every change would wear it out.
+        self.display.soften()
+        self.display.apply(self.day)
+
+    def cycle_state(self):
+        c = self.settings["cycle"]
+        on = c["enabled"]
+        left = max(0, c["minutes"] * 60000 - self._cycle_ms) // 1000
+        return {"enabled": on, "minutes": c["minutes"], "items": c["items"],
+                "paused": self.cycle_paused() if on else None,
+                "left_s": left if on else None}
+
+    # ------------------------------------------------------------ control
     def set_mode(self, mode):
         if mode in self.MODES:
             self.mode = mode
-            self._last = None
 
     def set_paint(self, paint):
         """Playground: paint is {segment id: "#rrggbb" or pattern key}."""
-        from settings import hex_to_rgb
         lay = self.display.layout
-        clean, items, anim = {}, [], False
+        clean, items = {}, []
         for sid, val in paint.items():
             leds = lay.leds_by_id(sid)
             if not leds or not isinstance(val, str):
                 continue
             if val.startswith("#") and len(val) == 7:
-                items.append((leds, hex_to_rgb(val)))
-            elif val in self.display._fns:
-                items.append((leds, val))
-                anim = anim or self.display.is_animated(val)
+                items.append((leds, settings_mod.hex_to_rgb(val)))
+            elif val in PATTERN_FN:
+                items.append((leds, PATTERN_FN[val]))
             else:
                 continue
             clean[sid] = val
         self.paint = clean
         self._paint_items = items
-        self._paint_animated = anim
-        self._paint_ver += 1
         self.set_mode("playground")
 
-    def set_power(self, on):
-        self.power = bool(on)
-        self._last = None
+    def timer_action(self, d):
+        """{"action": set|start|pause|resume|cancel|adjust, "seconds": n}"""
+        t = self.timer
+        act = d.get("action")
+        if act == "start":
+            if d.get("seconds"):
+                t.set(int(d["seconds"]))
+            t.start()
+            self.set_mode("timer")
+        elif act == "set":
+            if not t.running:
+                t.set(int(d["seconds"]))
+        elif act == "resume":
+            if t.state() == "paused":
+                t.start()
+            self.set_mode("timer")
+        elif act == "pause":
+            t.pause()
+        elif act == "cancel":
+            t.reset()
+            if self.mode == "timer":
+                self.set_mode("clock")
+        elif act == "adjust":
+            t.adjust(int(d.get("seconds", 0)))
 
-    def apply_control(self, cmd):
-        """Apply a command from Home Assistant.
+    def stopwatch_action(self, d):
+        """{"action": start|resume|stop|reset}"""
+        sw = self.stopwatch
+        act = d.get("action")
+        if act == "start":                  # always a fresh start from 00:00
+            sw.reset()
+            sw.start()
+            self.set_mode("stopwatch")
+        elif act == "resume":
+            sw.start()
+            self.set_mode("stopwatch")
+        elif act == "stop":
+            sw.stop()
+        elif act == "reset":
+            sw.reset()
 
-        Any of these keys, all optional:
-          power: bool, brightness: 1..100, speed: 1..10,
-          color1 / color2: "#rrggbb", pattern: pattern key,
-          mode: clock | timer | stopwatch, night_enabled: bool,
-          timer: {"action": set|start|pause|resume|cancel|adjust, "seconds": n},
-          stopwatch: {"action": start|resume|stop|reset}
-        Returns the new state_dict().
-        """
-        from display import PATTERN_KEYS
-        s = dict(self.settings)
-        changed = False
-        if "power" in cmd:
-            self.set_power(cmd["power"])
-        if "brightness" in cmd:
-            s["brightness"] = max(1, min(100, int(cmd["brightness"])))
-            changed = True
-        if "speed" in cmd:
-            s["speed"] = max(1, min(10, int(cmd["speed"])))
-            changed = True
-        for k in ("color1", "color2"):
-            v = cmd.get(k)
-            if isinstance(v, str) and len(v) == 7 and v[0] == "#":
-                s[k] = v.lower()
-                changed = True
-                # Patterns that ignore colour 1 switch to solid so the new
-                # colour actually shows up.
-                if (k == "color1" and "pattern" not in cmd
-                        and s["color_mode"] in COLOR_IGNORING_PATTERNS):
-                    s["color_mode"] = "solid"
-        if "night_enabled" in cmd:
-            s["night_enabled"] = bool(cmd["night_enabled"])
-            changed = True
-        if cmd.get("pattern") in PATTERN_KEYS:
-            s["color_mode"] = cmd["pattern"]
-            changed = True
-        if changed:
-            self._dirty_at = ticks_ms()
-            self.update_settings(s)
-        if cmd.get("mode") in ("clock", "timer", "stopwatch"):
-            self.set_mode(cmd["mode"])
-
-        t = cmd.get("timer")
-        if isinstance(t, dict):
-            act = t.get("action")
-            if act == "start":
-                if t.get("seconds"):
-                    self.timer.set(int(t["seconds"]))
-                self.timer.start()
-                self.set_mode("timer")
-            elif act == "set":
-                if not self.timer.running:
-                    self.timer.set(int(t["seconds"]))
-            elif act == "resume":
-                if self.timer.state() == "paused":
-                    self.timer.start()
-                self.set_mode("timer")
-            elif act == "pause":
-                self.timer.pause()
-            elif act == "cancel":
-                self.timer.reset()
-                if self.mode == "timer":
-                    self.set_mode("clock")
-            elif act == "adjust":
-                self.timer.adjust(int(t.get("seconds", 0)))
-
-        sw = cmd.get("stopwatch")
-        if isinstance(sw, dict):
-            act = sw.get("action")
-            if act == "start":              # always a fresh start from 00:00
-                self.stopwatch.reset()
-                self.stopwatch.start()
-                self.set_mode("stopwatch")
-            elif act == "resume":
-                self.stopwatch.start()
-                self.set_mode("stopwatch")
-            elif act == "stop":
-                self.stopwatch.stop()
-            elif act == "reset":
-                self.stopwatch.reset()
-        self._last = None
-        return self.state_dict()
+    def pick_color(self, d):
+        """update() for "make it blue": patterns that ignore colour 1 switch to
+        solid, so that the new colour actually shows up."""
+        if "color1" in d and "pattern" not in d and self.look()["pattern"] in IGNORES_COLOR1:
+            d["pattern"] = "solid"
+        self.update(d)
 
     def flash(self, text, ms=1500):
         """Queue a temporary message (shown before the normal display)."""
@@ -395,35 +699,16 @@ class ClockApp:
         if now is None:
             now = ticks_ms()
         disp = self.display
-        tick = now // 40                    # animation frame number (25 fps)
-        self._update_night(now)
-
         if self.booting and not self._flash:
-            key = ("boot", tick)
-            if key != self._last:
-                disp.show("8888", True, True, now, "rainbow", config.BOOT_RAINBOW_SPEED)
-                self._last = key
+            disp.show_boot(now)
             return "8888"
-
-        if not self.power and not self.status:
-            if self._last != ("off",):
-                disp.clear()
-                self._last = ("off",)
-            return "    "
-
+        on = self.power or bool(self.status)
         if self.mode == "playground" and not self._flash and not self.status:
-            key = ("play", self._paint_ver, tick if self._paint_animated else 0)
-            if key != self._last:
-                disp.show_paint(self._paint_items, now)
-                self._last = key
+            disp.show_paint(self._paint_items, now, on)
             return "PLAy"
-
         text, cu, cl = self.frame(now)
-        key = (text, cu, cl, tick if disp.animated else 0)
-        if key != self._last:
-            disp.show(text, cu, cl, now)
-            self._last = key
-        return text
+        disp.show(text, cu, cl, now, on)
+        return text if on else "    "
 
     # ------------------------------------------------------------ api
     def state_dict(self, now=None):
@@ -432,24 +717,26 @@ class ClockApp:
         text, cu, cl = self.frame(now)
         s = self.settings
         t = self.timer
+        look = self.look()
+        clock = None
+        if timekeeping.synced:
+            clock = "%02d:%02d" % timekeeping.local_hms(s["tz"])[:2]
         return {
-            "power": self.power,
-            "brightness": s["brightness"],          # normal (daytime) value
-            "night": self.night,                    # night dimming active now
-            "shown_brightness": self.display.brightness,
-            "color1": s["color1"],
-            "color2": s["color2"],
-            "pattern": s["color_mode"],
-            "speed": s.get("speed", 5),
+            "settings": {k: look[k] for k in LOOK_KEYS},
+            "options": {k: s[k] for k in ("tz", "hour_format", "leading_zero", "colon_blink")},
+            "favorites": s["favorites"],
+            "night": {"active": self.live is not None,
+                      "manual": self._manual is not None,
+                      "config": self.night_config()},
+            "cycle": self.cycle_state(),
             "mode": self.mode,
             "paint": self.paint,
             "text": text,
             "colon": bool(cu or cl),
-            "time_synced": timekeeping.synced,
+            "time": clock,                          # None = not known yet
             "timer": {"state": t.state(),
                       "remaining_s": (t.remaining(now) + 999) // 1000,
-                      "duration_s": t.duration_ms // 1000,
-                      "max_s": MAX_SECONDS},
+                      "duration_s": t.duration_ms // 1000},
             "stopwatch": {"state": self.stopwatch.state(),
                           "elapsed_s": self.stopwatch.elapsed(now) // 1000},
             "est_ma": self.display.est_ma,

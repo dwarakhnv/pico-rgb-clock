@@ -7,6 +7,11 @@
 
 # ---------------------------------------------------------------- LED strip
 LED_PIN = 0                 # GP0 (physical pin 1) -> 330 ohm -> strip DIN (green)
+COLOR_ORDER = "GRB"         # WS2812B colour order, almost always "GRB"
+# "auto" = PIO + DMA: the strip is fed in the background, so WiFi and the
+# animations don't disturb each other. Falls back to "pio", then "neopixel".
+LED_DRIVER = "auto"
+TARGET_FPS = 40
 
 # LEDs per segment. Either a single int, or a dict per segment name, e.g.
 #   {"TOP": 10, "MIDDLE": 10, "BOTTOM": 10,
@@ -74,12 +79,14 @@ GAP_LEDS_BETWEEN_GROUPS = 0      # dark LEDs between digits / colon
 MAX_CURRENT_MA = 8000
 MA_PER_CHANNEL = 20
 IDLE_MA_PER_LED = 1
+DEFAULT_MAX_MA = MAX_CURRENT_MA
 
-# While booting (WiFi + time sync) show "8888" with a fast rainbow sweeping
-# left to right. Also a handy check for dead segments.
+# While starting up (WiFi + time) show "8888" with a rainbow that sweeps in from
+# the left and keeps flowing to the right. Also a handy check for dead segments.
 BOOT_ANIMATION = True
-BOOT_RAINBOW_SPEED = 30          # pattern speed during boot (normal is 1..10)
-BOOT_MIN_MS = 2000               # show the boot rainbow at least this long
+INTRO_SWEEP_MS = 1800            # time the rainbow takes to cross the clock
+BOOT_RAINBOW_SPEED = 8           # how fast it flows (patterns use 1..10)
+BOOT_MIN_MS = 3000               # show it at least this long
 
 # ---------------------------------------------------------------- network
 HOSTNAME = "rgbclock"            # try http://rgbclock.local once on WiFi

@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RGB Clock</title>
+<style>
+body{font-family:-apple-system,system-ui,sans-serif;background:#111;color:#eee;margin:0 auto;padding:14px;max-width:620px}
+h1{font-size:1.35em;margin:.2em 0}h2{font-size:1em;margin:0 0 10px;color:#aaa;font-weight:600}
+section{background:#1e1e1e;border-radius:12px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0 4px;color:#aaa;font-size:.92em}
+select,button,input{font-size:16px;border-radius:8px;box-sizing:border-box;width:100%}
+select,input{padding:9px;border:1px solid #444;background:#2a2a2a;color:#eee}
+input[type=range]{padding:0;border:0;background:none}
+input[type=color]{height:42px;border:0;background:none;padding:0}
+button{padding:10px;border:0;background:#3a3a3a;color:#eee;font-weight:600;cursor:pointer}
+button:disabled{opacity:.45}button.on,.fav .go.cur{background:#16a34a}button.night{background:#4f46e5}
+button.pri{background:#2563eb}button.warn{background:#991b1b}
+.chk{display:flex;gap:8px;align-items:center;color:#eee}.chk input{width:20px;height:20px}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px}.row>*{flex:1;min-width:0}
+.fav{display:flex;gap:6px;margin:6px 0}.fav button{width:auto}.fav .go{flex:1;text-align:left;overflow-wrap:anywhere}
+.fav .it{flex:1;align-self:center;overflow-wrap:anywhere}
+.top{display:flex;justify-content:space-between;align-items:center}
+#net{font-size:.85em;color:#888;text-align:right}
+#disp{font-family:monospace;font-size:2.6em;text-align:center;letter-spacing:.15em}
+#nb{background:#312e81;padding:10px;border-radius:8px;display:none;font-size:.9em;line-height:1.4}
+#ed{background:#262626;border-radius:10px;padding:12px;margin-top:10px;display:none}
+#pgsvg{width:100%;height:auto;background:#000;border-radius:8px;margin-top:10px}
+#pgsvg rect{stroke:#555;stroke-width:1;cursor:pointer}
+.hint{color:#888;font-size:.85em;line-height:1.4}
+</style></head><body>
+<div class="top"><h1>RGB Clock</h1><div id="net">…</div></div>
+
+<section>
+  <div id="disp">--:--</div>
+  <div class="row" id="modes"><button data-m="clock">Clock</button><button data-m="timer">Timer</button><button data-m="stopwatch">Stopwatch</button></div>
+</section>
+
+<section>
+  <div class="row" style="margin:0"><button id="power">Power</button><button id="nightbtn">Night mode</button><button id="cycbtn">Cycle</button></div>
+  <p id="nb"></p>
+  <label for="brightness">Brightness <span id="bv"></span></label><input type="range" id="brightness" min="1" max="100">
+  <label for="pattern">Pattern</label><select id="pattern"></select>
+  <label for="speed">Speed <span id="sv"></span></label><input type="range" id="speed" min="1" max="10">
+  <div class="row">
+    <div><label for="color1">Colour 1</label><input type="color" id="color1"></div>
+    <div><label for="color2">Colour 2</label><input type="color" id="color2"></div>
+  </div>
+  <div id="dirbox"><label for="gradient_dir">Direction</label><select id="gradient_dir"><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></div>
+</section>
+
+<section>
+  <h2>Favourites</h2>
+  <div id="favs"></div>
+  <button id="favnew" class="pri">New favourite</button>
+  <div id="ed">
+    <label for="e_name" style="margin-top:0">Name</label><input type="text" id="e_name" maxlength="30">
+    <label for="e_pattern">Pattern</label><select id="e_pattern"></select>
+    <label for="e_speed">Speed <span id="e_sv"></span></label><input type="range" id="e_speed" min="1" max="10">
+    <div class="row">
+      <div><label for="e_color1">Colour 1</label><input type="color" id="e_color1"></div>
+      <div><label for="e_color2">Colour 2</label><input type="color" id="e_color2"></div>
+    </div>
+    <div id="e_dirbox"><label for="e_gradient_dir">Direction</label><select id="e_gradient_dir"><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></div>
+    <div class="row"><button id="e_save" class="pri">Save</button><button id="e_try">Try it</button><button id="e_cancel">Cancel</button></div>
+  </div>
+  <p class="hint" id="favmsg">A favourite keeps a pattern, its colours and its speed. Brightness stays as it is.</p>
+</section>
+
+<section>
+  <h2>Cycle mode</h2>
+  <label class="chk"><input type="checkbox" id="c_on"> Switch between these looks automatically</label>
+  <div class="row">
+    <div><label for="c_n">Change every</label><input type="number" id="c_n" min="1" max="1440" inputmode="numeric"></div>
+    <div><label>&nbsp;</label><select id="c_u" aria-label="Unit"><option value="1">minutes</option><option value="60">hours</option></select></div>
+  </div>
+  <label>Shown in this order</label>
+  <div id="c_list"></div>
+  <select id="c_add" aria-label="Add to the list"></select>
+  <div class="row"><button id="c_next">Next one now</button></div>
+  <p class="hint" id="c_msg"></p>
+  <p class="hint">Patterns use your current colours and speed. Favourites use their own.
+  You can still pick anything by hand: it stays for one full turn, then the cycle carries on.
+  The cycle waits during night mode, in the playground and while the display is off.</p>
+</section>
+
+<section>
+  <h2>Night mode</h2>
+  <label class="chk"><input type="checkbox" id="n_enabled"> Every night</label>
+  <div class="row">
+    <div><label for="n_start">From</label><input type="time" id="n_start"></div>
+    <div><label for="n_end">To</label><input type="time" id="n_end"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="n_on"> Display on during the night</label>
+  <div id="nlook">
+    <label for="n_brightness">Brightness <span id="n_bv"></span></label><input type="range" id="n_brightness" min="1" max="100">
+    <label for="n_pattern">Pattern</label><select id="n_pattern"></select>
+    <div id="nstyle">
+      <label for="n_speed">Speed <span id="n_sv"></span></label><input type="range" id="n_speed" min="1" max="10">
+      <div class="row">
+        <div><label for="n_color1">Colour 1</label><input type="color" id="n_color1"></div>
+        <div><label for="n_color2">Colour 2</label><input type="color" id="n_color2"></div>
+      </div>
+      <div id="n_dirbox"><label for="n_gradient_dir">Direction</label><select id="n_gradient_dir"><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></div>
+    </div>
+  </div>
+  <p class="hint" id="ntime"></p>
+</section>
+
+<section>
+  <h2>Timer</h2>
+  <div class="row"><input type="number" id="t_m" min="0" max="99" inputmode="numeric" aria-label="Minutes"><span style="flex:0">:</span>
+  <input type="number" id="t_s" min="0" max="59" inputmode="numeric" aria-label="Seconds"><button id="t_set">Set</button></div>
+  <div class="row"><button id="t_start" class="pri">Start</button><button id="t_pause">Pause</button><button id="t_reset">Reset</button></div>
+  <h2 style="margin-top:18px">Stopwatch</h2>
+  <div class="row"><button id="w_start" class="pri">Start</button><button id="w_stop">Stop</button><button id="w_reset">Reset</button></div>
+</section>
+
+<section>
+  <h2>Time</h2>
+  <label for="tz">Time zone</label><select id="tz"></select>
+  <label for="hour_format">Time format</label><select id="hour_format"><option value="12">12 hour</option><option value="24">24 hour</option></select>
+  <label class="chk"><input type="checkbox" id="leading_zero"> Leading zero in 12 hour format (09:41)</label>
+  <label class="chk"><input type="checkbox" id="colon_blink"> Blinking colon</label>
+</section>
+
+<section>
+  <h2>Playground</h2>
+  <p class="hint">Pick a brush, then tap segments to light them. Tap again with the same brush to turn one off.</p>
+  <div class="row"><select id="brush" aria-label="Brush"></select><input type="color" id="pick" value="#ff0000" aria-label="Brush colour" style="flex:0 0 70px"></div>
+  <svg id="pgsvg" viewBox="-8 -8 322 126" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+  <linearGradient id="gR"><stop offset="0" stop-color="#f00"/><stop offset=".2" stop-color="#ff0"/><stop offset=".4" stop-color="#0f0"/><stop offset=".6" stop-color="#0ff"/><stop offset=".8" stop-color="#00f"/><stop offset="1" stop-color="#f0f"/></linearGradient>
+  <linearGradient id="gF" x2="0" y2="1"><stop offset="0" stop-color="#c00"/><stop offset="1" stop-color="#ffd000"/></linearGradient>
+  <linearGradient id="gA" x2="0" y2="1"><stop offset="0" stop-color="#0c6"/><stop offset="1" stop-color="#80f"/></linearGradient>
+  <linearGradient id="g12"><stop id="g12a" offset="0" stop-color="#f00"/><stop id="g12b" offset="1" stop-color="#00f"/></linearGradient>
+  </defs></svg>
+  <div class="row"><button id="pgAll">Paint all</button><button id="pgClear">Clear</button><button id="pgBack">Back to clock</button></div>
+  <div class="row"><input type="text" id="pgText" maxlength="5" placeholder="12:34" aria-label="Text">
+  <label class="chk" style="margin:0"><input type="checkbox" id="pgColon" checked> colon</label><button id="pgShow">Show text</button></div>
+  <p class="hint">Moving patterns are a still picture here; on the clock they move.</p>
+</section>
+
+<section>
+  <h2>Home Assistant</h2>
+  <p class="hint" id="hast"></p>
+  <div class="row">
+    <div style="flex:2"><label for="hahost">Server IP address</label><input type="text" id="hahost" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off"></div>
+    <div><label for="haport">Port</label><input type="number" id="haport" value="1883"></div>
+  </div>
+  <div class="row">
+    <div><label for="hauser">MQTT user</label><input type="text" id="hauser" placeholder="rgbclock" autocapitalize="off" autocorrect="off"></div>
+    <div><label for="hapass">MQTT password</label><input type="password" id="hapass" autocomplete="off"></div>
+  </div>
+  <div class="row"><button id="hasave" class="pri">Save &amp; connect</button></div>
+  <p class="hint" id="hamsg">Leave the address empty to switch this off.</p>
+</section>
+
+<section>
+  <h2>Software update</h2>
+  <p class="hint" id="upst"></p>
+  <p class="hint" id="upchk"></p>
+  <div class="row"><button id="upcheck">Check for updates</button><button id="upgo" class="pri" style="display:none">Update now</button></div>
+</section>
+
+<section>
+  <h2>WiFi</h2>
+  <p class="hint" id="wifi"></p>
+  <div class="row"><button id="wchange">Change WiFi</button><button class="warn" id="forget">Forget WiFi</button></div>
+  <p class="hint" id="pw"></p>
+</section>
+
+<script>
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+let S={}, N={}, O={}, ST=null, INFO=null, busy=0, off='Could not reach the clock.';
+const post=(u,b)=>fetch('/api/'+u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+const STYLE=['pattern','speed','color1','color2','gradient_dir'], DIRS=['gradient','wave'];
+const put=(id,v)=>{const e=$(id);if(document.activeElement!==e||e.tagName==='SELECT')e.value=v};
+const opt=(v,t,p)=>{const e=document.createElement('option');e.value=v;e.textContent=t;p.appendChild(e);return e};
+function take(st){ST=st;S=st.settings;N=st.night.config;O=st.options}
+// Slider drags are batched; while any are unsent or in flight, polled state is ignored.
+const pend={set:{},night:{},options:{}}, tmr={};
+const idle=()=>!busy&&!Object.values(pend).some(p=>Object.keys(p).length);
+async function flush(u){clearTimeout(tmr[u]);const b=pend[u];if(!Object.keys(b).length)return;pend[u]={};await call(u,b)}
+function later(u,target,o){Object.assign(target,o);Object.assign(pend[u],o);clearTimeout(tmr[u]);tmr[u]=setTimeout(()=>flush(u),150);paint()}
+const set=o=>later('set',S,o), setN=o=>later('night',N,o), setO=o=>later('options',O,o);
+// Returns null, or what went wrong.
+async function call(u,b){
+  busy++;let err=null,st=null;
+  try{const r=await post(u,b),j=await r.json();if(r.ok)st=j;else err=j.error+'.'}catch(e){err=off}
+  busy--;if(st&&idle())take(st);if(ST)paint();return err}
+async function act(u,b){for(const k in pend)await flush(k);return call(u,b)}
+
+function paint(){
+  $('disp').textContent=ST.text.slice(0,2).replace(/ /g,'\u00a0')+(ST.colon?':':'\u00a0')+ST.text.slice(2).replace(/ /g,'\u00a0');
+  document.querySelectorAll('#modes button').forEach(b=>b.className=ST.mode===b.dataset.m?'on':'');
+  $('power').textContent=S.on?'Power: on':'Power: off';$('power').className=S.on?'on':'';
+  for(const k of ['brightness',...STYLE])put(k,S[k]);
+  $('bv').textContent=S.brightness+'%';$('sv').textContent=S.speed;
+  $('dirbox').style.display=DIRS.includes(S.pattern)?'':'none';
+  const a=ST.night.active;
+  $('nightbtn').textContent=a?'Night: on':'Night: off';$('nightbtn').className=a?'night':'';
+  $('nb').style.display=a?'block':'none';
+  $('nb').textContent='Night mode is on'+(N.enabled&&ST.time?' until '+N.end:' until you turn it off')+
+    '. Changes you make in this box now last until it ends, then your normal look comes back.';
+  $('n_enabled').checked=N.enabled;$('n_on').checked=N.on;$('nlook').style.display=N.on?'':'none';
+  for(const k of ['start','end','brightness',...STYLE])put('n_'+k,N[k]);
+  $('n_bv').textContent=N.brightness+'%';$('n_sv').textContent=N.speed;
+  $('nstyle').style.display=N.pattern==='same'?'none':'';$('n_dirbox').style.display=DIRS.includes(N.pattern)?'':'none';
+  $('ntime').textContent=ST.time?'The clock thinks it is '+ST.time+'.':'Waiting for the time from the internet. The schedule starts once it has it.';
+  put('tz',O.tz);put('hour_format',O.hour_format);$('leading_zero').checked=O.leading_zero;$('colon_blink').checked=O.colon_blink;
+  if(!tfilled){tfilled=true;$('t_m').value=Math.floor(ST.timer.duration_s/60);$('t_s').value=ST.timer.duration_s%60}
+  paintFavs();paintCycle();redraw()}
+let tfilled=false;
+
+// ---- favourites
+let favKey='', editing=null;
+const sameLook=f=>STYLE.every(k=>f[k]===S[k]);
+function button(row,text,label,fn,cls,dis){const e=document.createElement('button');e.textContent=text;e.title=label;e.setAttribute('aria-label',label);
+  if(cls)e.className=cls;e.disabled=!!dis;e.onclick=fn;row.appendChild(e)}
+function paintFavs(){
+  const key=JSON.stringify([ST.favorites,STYLE.map(k=>S[k])]);if(key===favKey)return;favKey=key;
+  const box=$('favs');box.textContent='';
+  for(const f of ST.favorites){
+    const row=document.createElement('div');row.className='fav';
+    button(row,f.name,'Show '+f.name,()=>fav({action:'apply',id:f.id},''),'go'+(sameLook(f)?' cur':''));
+    button(row,'Edit','Edit '+f.name,()=>edit(f));
+    button(row,'✕','Delete '+f.name,async()=>{if(confirm('Delete "'+f.name+'"?')&&await fav({action:'delete',id:f.id},'Deleted.')&&editing&&editing.id===f.id)close_()},'warn');
+    box.appendChild(row)}
+  if(!ST.favorites.length){const p=document.createElement('p');p.className='hint';p.textContent='None yet.';box.appendChild(p)}}
+async function fav(o,ok){const err=await act('favorites',o);$('favmsg').textContent=err||ok;return !err}
+function edit(f){editing=f;$('ed').style.display='block';$('favnew').style.display='none';$('e_name').value=f.name||'';
+  for(const k of STYLE)$('e_'+k).value=f[k];paintEd();$('favmsg').textContent='';$('e_name').focus()}
+function close_(){editing=null;$('ed').style.display='none';$('favnew').style.display=''}
+function paintEd(){$('e_sv').textContent=$('e_speed').value;$('e_dirbox').style.display=DIRS.includes($('e_pattern').value)?'':'none'}
+const edLook=()=>({pattern:$('e_pattern').value,speed:+$('e_speed').value,color1:$('e_color1').value,color2:$('e_color2').value,gradient_dir:$('e_gradient_dir').value});
+$('favnew').onclick=()=>edit(Object.fromEntries(STYLE.map(k=>[k,S[k]])));
+for(const id of ['e_speed','e_pattern'])$(id).oninput=paintEd;
+$('e_cancel').onclick=close_;
+$('e_try').onclick=async()=>{const e=await act('set',edLook());$('favmsg').textContent=e||'Showing it on the clock. It is not saved yet.'};
+$('e_save').onclick=async()=>{
+  const shown=editing.id&&sameLook(editing), o=Object.assign(edLook(),{name:$('e_name').value.trim(),action:editing.id?'edit':'add'});
+  if(editing.id)o.id=editing.id;
+  if(await fav(o,'Saved.')){if(shown)await act('favorites',{action:'apply',id:o.id});close_()}};
+
+// ---- cycle
+let cycKey='',cycErr='';
+const cname=i=>typeof i==='number'?'★ '+(ST.favorites.find(f=>f.id===i)||{}).name:(INFO.patterns.find(p=>p[0]===i)||[i,i])[1];
+async function cyc(o){cycErr='';cycErr=await act('cycle',o)||'';paint()}
+function paintCycle(){
+  const c=ST.cycle;
+  $('cycbtn').textContent=c.enabled?'Cycle: on':'Cycle: off';$('cycbtn').className=c.enabled?'on':'';
+  $('c_on').checked=c.enabled;$('c_next').disabled=!c.enabled||!!c.paused;
+  if(document.activeElement!==$('c_n')&&document.activeElement!==$('c_u')){
+    const h=c.minutes%60===0;$('c_u').value=h?60:1;$('c_n').value=h?c.minutes/60:c.minutes}
+  const m=Math.ceil(c.left_s/60);
+  $('c_msg').textContent=cycErr||(!c.enabled?'Off.':c.paused?{night:'Waiting until night mode ends.',off:'Waiting until the display is on.',playground:'Waiting until you leave the playground.'}[c.paused]:
+    'Next change in about '+(m>=120?Math.round(m/60)+' hours.':m===1?'1 minute.':m+' minutes.'));
+  const key=JSON.stringify([c.items,ST.favorites]);if(key===cycKey)return;cycKey=key;
+  const box=$('c_list');box.textContent='';
+  c.items.forEach((it,i)=>{
+    const row=document.createElement('div');row.className='fav';
+    const t=document.createElement('div');t.className='it';t.textContent=cname(it);row.appendChild(t);
+    const mv=d=>()=>{const a=[...ST.cycle.items];[a[i],a[i+d]]=[a[i+d],a[i]];cyc({items:a})};
+    button(row,'↑','Move up '+cname(it),mv(-1),'',i===0);button(row,'↓','Move down '+cname(it),mv(1),'',i===c.items.length-1);
+    button(row,'✕','Remove '+cname(it),()=>cyc({items:ST.cycle.items.filter((_,j)=>j!==i)}),'warn');
+    box.appendChild(row)});
+  if(!c.items.length)box.textContent='Nothing yet.';
+  const sel=$('c_add');sel.textContent='';opt('','+ Add a pattern or favourite…',sel);
+  for(const [label,list] of [['Favourites',ST.favorites.map(f=>f.id)],['Patterns',INFO.patterns.map(p=>p[0])]]){
+    const g=document.createElement('optgroup');g.label=label;
+    list.filter(i=>!c.items.includes(i)).forEach(i=>opt(JSON.stringify(i),cname(i),g));
+    if(g.children.length)sel.appendChild(g)}}
+$('cycbtn').onclick=()=>cyc({enabled:!ST.cycle.enabled});
+$('c_on').onchange=e=>cyc({enabled:e.target.checked});
+for(const k of ['c_n','c_u'])$(k).onchange=()=>{const n=Math.round(+$('c_n').value);if(n>0)cyc({minutes:Math.min(1440,n*$('c_u').value)})};
+$('c_add').onchange=e=>{if(e.target.value)cyc({items:[...ST.cycle.items,JSON.parse(e.target.value)]})};
+$('c_next').onclick=()=>cyc({next:true});
+
+// ---- look, night, time
+$('power').onclick=()=>set({on:!S.on});
+$('nightbtn').onclick=()=>act('night',{active:!ST.night.active});
+for(const [pre,f] of [['',set],['n_',setN]]){
+  for(const k of ['brightness','speed'])$(pre+k).oninput=e=>f({[k]:+e.target.value});
+  for(const k of ['pattern','gradient_dir'])$(pre+k).onchange=e=>f({[k]:e.target.value});
+  for(const k of ['color1','color2'])$(pre+k).oninput=e=>f({[k]:e.target.value})}
+for(const k of ['enabled','on'])$('n_'+k).onchange=e=>setN({[k]:e.target.checked});
+for(const k of ['start','end'])$('n_'+k).onchange=e=>{if(e.target.value)setN({[k]:e.target.value})};
+$('tz').onchange=e=>setO({tz:e.target.value});$('hour_format').onchange=e=>setO({hour_format:+e.target.value});
+for(const k of ['leading_zero','colon_blink'])$(k).onchange=e=>setO({[k]:e.target.checked});
+
+// ---- timer, stopwatch
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>act('mode',{mode:b.dataset.m}));
+const secs=()=>(+$('t_m').value||0)*60+(+$('t_s').value||0);
+$('t_set').onclick=async()=>{if(secs()>0){await act('timer',{action:'cancel'});await act('timer',{action:'set',seconds:secs()});act('mode',{mode:'timer'})}};
+$('t_start').onclick=()=>act('timer',ST.timer.state==='paused'||ST.timer.duration_s===secs()||!secs()?{action:'start'}:{action:'start',seconds:secs()});
+$('t_pause').onclick=()=>act('timer',{action:'pause'});
+$('t_reset').onclick=()=>act('timer',{action:'cancel'});
+$('w_start').onclick=()=>act('stopwatch',{action:'resume'});
+$('w_stop').onclick=()=>act('stopwatch',{action:'stop'});
+$('w_reset').onclick=()=>act('stopwatch',{action:'reset'});
+
+// ---- playground
+const GEOM=[[8,0,44,10],[50,8,10,44],[50,58,10,44],[8,100,44,10],[0,58,10,44],[0,8,10,44],[8,50,44,10]], XOFF=[0,72,174,246], CX=148;
+let play={}, ids=[], ptm=null;
+const brushVal=()=>$('brush').value==='color'?$('pick').value:$('brush').value;
+function fillFor(v){if(!v)return '#1c1c1c';if(v[0]==='#')return v;if(['solid','breathe','heartbeat'].includes(v))return S.color1;
+  if(v==='fire')return 'url(#gF)';if(v==='aurora')return 'url(#gA)';
+  return /rainbow|cycle|plasma|spiral|confetti|piece/.test(v)?'url(#gR)':'url(#g12)'}
+function redraw(){$('g12a').setAttribute('stop-color',S.color1);$('g12b').setAttribute('stop-color',S.color2);
+  document.querySelectorAll('#pgsvg rect').forEach(r=>r.setAttribute('fill',fillFor(play[r.dataset.id])))}
+function sendPlay(){redraw();clearTimeout(ptm);ptm=setTimeout(()=>act('playground',{paint:play}),120)}
+const seg=(id,on)=>{if(on)play[id]=brushVal();else delete play[id]};
+function rect(id,x,y,w,h,title,a){const r=document.createElementNS(NS,'rect');
+  [['x',x],['y',y],['width',w],['height',h],['rx',3]].forEach(q=>r.setAttribute(q[0],q[1]));r.dataset.id=id;
+  const t=document.createElementNS(NS,'title');t.textContent=title+(a[2]?' - LEDs '+a[0]+'..'+a[1]+' ('+a[2]+')':'');r.appendChild(t);
+  r.onclick=()=>{seg(id,play[id]!==brushVal());sendPlay()};$('pgsvg').appendChild(r);ids.push(id)}
+function drawPlay(){const l=INFO.layout;
+  opt('color','Solid colour (use the picker)',$('brush'));INFO.patterns.forEach(p=>opt(p[0],'Pattern: '+p[1],$('brush')));
+  for(let d=0;d<4;d++)for(let s=0;s<7;s++){const g=GEOM[s];rect('d'+d+'s'+s,XOFF[d]+g[0],g[1],g[2],g[3],'D'+(d+1)+' '+l.seg_names[s],l.digits[d][s])}
+  if(l.colon_style==='line')rect('c',CX,10,10,90,'Colon',l.colon_upper);
+  else{rect('cu',CX,29,10,22,'Colon upper',l.colon_upper);rect('cl',CX,59,10,22,'Colon lower',l.colon_lower)}}
+$('pick').oninput=()=>{$('brush').value='color'};
+$('pgAll').onclick=()=>{ids.forEach(i=>seg(i,true));sendPlay()};
+$('pgClear').onclick=()=>{play={};sendPlay()};
+$('pgBack').onclick=()=>act('mode',{mode:'clock'});
+$('pgShow').onclick=()=>{const g=INFO.layout.glyphs,t=($('pgText').value.replace(':','')+'    ').slice(0,4);play={};
+  for(let d=0;d<4;d++){const c=t[d],m=g[c]??g[c.toUpperCase()]??g[c.toLowerCase()]??0;for(let s=0;s<7;s++)if(m&(1<<s))seg('d'+d+'s'+s,true)}
+  if($('pgColon').checked)ids.filter(i=>i[0]==='c').forEach(i=>seg(i,true));sendPlay()};
+
+// ---- Home Assistant, update, WiFi
+let haFilled=false;
+function paintRest(){
+  const h=ST.ha,u=ST.update,w=ST.wifi||{};
+  $('net').textContent=w.state==='connected'?w.ssid+' · '+w.ip:'WiFi: '+(w.state||'starting');
+  $('wifi').textContent=w.state==='connected'?'Connected to '+w.ssid+' at '+w.ip+' (http://'+w.hostname+'.local).':'Not on WiFi ('+(w.state||'starting')+(w.error?', '+w.error:'')+').';
+  $('pw').textContent='Estimated power: '+(ST.est_ma/1000).toFixed(1)+' A.';
+  if(h){$('hast').textContent={off:'Not set up. The clock works fine without it.',waiting:'Waiting for WiFi.',connecting:'Connecting…',
+      connected:'Connected to '+h.host+'.',error:'Not connected: '+h.error+'. Retrying by itself.'}[h.state];
+    if(!haFilled){haFilled=true;$('hahost').value=h.host;$('haport').value=h.port;$('hauser').value=h.user}
+    $('hapass').placeholder=h.host?'saved (unchanged)':''}
+  if(!u)return;
+  const n=u.changed?u.changed.length:0;let t='Installed: '+u.installed_name+(u.installed?' ('+u.installed.date+')':'')+'. ';
+  if(!u.repo)t+='No GitHub repo set in config.py yet.';
+  else if(u.busy==='checking')t+='Downloading from GitHub and comparing…';
+  else if(u.busy==='installing')t+='Installing… '+u.percent+'%';
+  else if(u.busy==='restarting')t+='Restarting with the new version. This page comes back by itself.';
+  else if(u.error)t+='Update check failed: '+u.error+'.';
+  else if(u.trial)t+='Trying out the new version. It is kept once it has run well for half a minute.';
+  else if(n)t+='Update available, '+n+(n===1?' file':' files')+', '+u.latest.date+': “'+u.latest.message.split('\n')[0]+'”';
+  else if(u.changed)t+='Up to date.';
+  if(u.failed&&!u.busy)t+=' The last update ('+u.failed.slice(0,7)+') didn’t start properly, so the previous version was put back.';
+  $('upst').textContent=t;
+  const k=u.last_check;$('upchk').textContent=k?'Last checked: '+k.time+'. Checks so far: '+k.count+'. The last one made '+k.requests+(k.requests===1?' request':' requests')+' to GitHub.':'Never checked.';
+  $('upcheck').disabled=!!u.busy||!u.repo||u.trial;$('upgo').disabled=!!u.busy;$('upgo').style.display=n&&!u.trial?'':'none'}
+$('hasave').onclick=async()=>{const e=await act('homeassistant',{host:$('hahost').value,port:$('haport').value,user:$('hauser').value,password:$('hapass').value});
+  $('hamsg').textContent=e||'Saved.';if(!e)$('hapass').value=''};
+$('upcheck').onclick=()=>act('update',{action:'check'});
+$('upgo').onclick=()=>{if(confirm('Install the update? The clock goes dark for a few seconds.'))act('update',{action:'install'})};
+$('wchange').onclick=()=>location.href='/setup';
+$('forget').onclick=()=>{if(confirm('Forget WiFi and open the setup network?'))post('forget',{})};
+
+async function refresh(){
+  try{
+    if(!INFO){
+      INFO=await (await fetch('/api/info')).json();
+      for(const id of ['pattern','e_pattern','n_pattern']){if(id==='n_pattern')opt('same','Same as during the day',$(id));INFO.patterns.forEach(p=>opt(p[0],p[1],$(id)))}
+      INFO.timezones.forEach(t=>opt(t[0],t[1],$('tz')));drawPlay()}
+    if(idle()){const st=await (await fetch('/api/state')).json();
+      if(idle()){if(!ST)play=st.paint||{};take(st);paint()}}
+    if(ST)paintRest();
+  }catch(e){$('net').textContent='offline'}
+  setTimeout(refresh,1000)}
+refresh();
+</script>
+</body></html>

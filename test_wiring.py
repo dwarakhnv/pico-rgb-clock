@@ -16,19 +16,16 @@ COLOR = (0, 80, 255)
 
 d = ClockDisplay()
 lay = d.layout
-np = d.np
 print("Strip length:", lay.led_count)
 
 
 def light(leds, label):
-    np.fill((0, 0, 0))
-    for i in leds:
-        np[i] = COLOR
-    # first LED of the run in red so you can see the data direction
-    if leds:
-        np[min(leds)] = (255, 0, 0)
-    np.write()
-    print("%-22s LEDs %d..%d" % (label, min(leds), max(leds)))
+    d.show_only(leds, COLOR)
+    # then the first LED of the run in red so you can see the data direction
+    first = min(leds)
+    d.frame[first * 3:first * 3 + 3] = bytes((255, 0, 0))
+    d.strips.show(d.scale, 25)
+    print("%-22s LEDs %d..%d" % (label, first, max(leds)))
     time.sleep(STEP_S)
 
 
@@ -40,7 +37,7 @@ try:
         light(lay.colon_upper, "COLON upper")
         light(lay.colon_lower, "COLON lower")
         for n in "0123456789":
-            d.show_paint([(lay.lit_leds(n * 4, True, True), COLOR)])
+            d.show_only(lay.lit_leds(n * 4, True, True), COLOR)
             print("all digits:", n)
             time.sleep(STEP_S)
 finally:

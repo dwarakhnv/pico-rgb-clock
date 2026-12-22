@@ -11,18 +11,40 @@ DEFAULTS = {
     "hour_format": 12,          # 12 or 24
     "leading_zero": False,      # 12h mode: show "09:41" instead of " 9:41"
     "colon_blink": True,
+    # The normal look
     "color_mode": "solid",      # pattern key, see display.PATTERNS
     "speed": 5,                 # animation speed 1..10
     "color1": "#ff5a00",
     "color2": "#0050ff",
     "gradient_dir": "horizontal",   # horizontal | vertical
-    "brightness": 40,           # 1..100 %  (daytime / normal brightness)
-    # Night dimming: between night_start and night_end (local time) the clock
-    # uses night_brightness instead (never brighter than the normal value).
+    "brightness": 40,           # 1..100 %
+    # Night mode: this look replaces the normal one between night_start and
+    # night_end (local time). Pattern "same" = the normal pattern, speed and
+    # colours, only with the night brightness.
     "night_enabled": True,
     "night_start": "22:00",
     "night_end": "07:00",
+    "night_on": True,           # False = display off during the night
     "night_brightness": 20,     # 1..100 %
+    "night_pattern": "same",
+    "night_speed": 2,
+    "night_color1": "#ff3c00",
+    "night_color2": "#400000",
+    "night_dir": "horizontal",
+    # [{"id", "name", "pattern", "speed", "color1", "color2", "gradient_dir"}]
+    "favorites": [],
+    # Cycle mode: shows the items in turn, a new one every "minutes". An item is
+    # a pattern key or the id of a favourite. The speed and colours here are the
+    # user's own, for the plain patterns (favourites bring theirs along).
+    "cycle": {
+        "enabled": False,
+        "minutes": 30,
+        "items": ["rainbow", "aurora", "wave", "plasma", "ripple"],
+        "speed": 5,
+        "color1": "#ff5a00",
+        "color2": "#0050ff",
+        "gradient_dir": "horizontal",
+    },
 }
 
 
@@ -50,11 +72,19 @@ def _write_json(path, data):
 
 def load():
     s = dict(DEFAULTS)
+    s["favorites"] = []
+    s["cycle"] = dict(DEFAULTS["cycle"])
+    s["cycle"]["items"] = list(DEFAULTS["cycle"]["items"])
     saved = _read_json(SETTINGS_FILE)
     if isinstance(saved, dict):
         for k in DEFAULTS:
-            if k in saved:
-                s[k] = saved[k]
+            if k in saved and isinstance(saved[k], type(DEFAULTS[k])):
+                if k == "cycle":
+                    for c in s[k]:
+                        if c in saved[k] and isinstance(saved[k][c], type(s[k][c])):
+                            s[k][c] = saved[k][c]
+                else:
+                    s[k] = saved[k]
     return s
 
 

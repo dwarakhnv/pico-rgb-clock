@@ -8,24 +8,28 @@
 ## Functions
 1. Pico when not connected to WiFi to broadcast it's own wifi network to show a HTML page to intake WIFI details. 
 2. Pico when connected to WiFi to have a webpage HTML servable which has a list of options. 
-    - Timezone, Time Format (24H/12H), Timer (MM:SS), Stop Watch (MM:SS), color profile (solid / gradient / 9 animated patterns), animation speed, and a Playground to light individual segments for testing.
+    - Timezone, Time Format (24H/12H), Timer (MM:SS), Stop Watch (MM:SS), color profile (solid / gradient / 22 animated patterns), animation speed, and a Playground to light individual segments for testing.
+3. **Favourites** (up to 20): each keeps a pattern, its colours and its speed. **New favourite** starts from the current look, **Edit** changes one.
+4. **Night mode** has its own brightness, pattern, speed and colours, or keeps the daytime pattern and only dims. Changes made while it is on last until it ends. The button switches it by hand until the schedule next starts or ends.
+5. **Cycle mode** switches between a list of patterns and favourites, every X minutes or hours. Something you pick by hand stays for one full turn, then the cycle carries on. It waits during night mode, in the playground and while the display is off.
 
 ## Wiring
 See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
 
-## Files (copy all `.py` files to the Pico's root)
+## Files (copy all `.py` files and the `www` folder to the Pico's root)
 | File | Purpose |
 |---|---|
 | `config.py` | **Edit this**: LED pin, LEDs per segment, wiring order, colon size, power budget, AP name/password |
 | `segment_mapping.py` | Builds the LED index tables + 7-segment font from `config.py`. Run `python segment_mapping.py` on your PC to preview the layout |
-| `display.py` | WS2812B driver: colour patterns (solid, gradient, rainbows, fire, twinkle ...), brightness, current limiting |
-| `clock_app.py` | Clock, timer, stopwatch and status messages |
+| `display.py` | The colour patterns, and drawing text with them |
+| `leds.py` / `fast.py` | WS2812B driver (same files as the NanoPixel): smoothing, brightness, current limiting, background output |
+| `clock_app.py` | Clock, timer, stopwatch, status messages, favourites, night mode, cycle mode |
 | `timekeeping.py` | NTP sync, timezone table, US/EU/AU/NZ daylight-saving rules |
 | `settings.py` | Saves preferences (`settings.json`) and WiFi credentials (`wifi.json`) |
 | `wifi_manager.py` | Joins WiFi, or broadcasts a setup network with a captive-portal DNS |
 | `ha_link.py` / `homeassistant.py` | Home Assistant: MQTT client + auto-discovery / what the clock offers |
 | `boot.py` / `updater.py` / `ca_certs.py` | GitHub updates: safe swap at start-up, download, GitHub's certificates |
-| `web_server.py` | Setup page and control page |
+| `web_server.py` / `www/index.html` | Setup page and JSON API / control page |
 | `main.py` | Runs on boot and ties it all together |
 | `test_wiring.py` | Run manually to light each segment in turn and check the wiring |
 
@@ -39,7 +43,7 @@ See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
    where it says. Fix `config.py` if not.
 
 ## First boot
-1. The clock shows `8888` with a fast rainbow sweeping left to right while it starts up, then ` AP ` (no WiFi saved yet).
+1. The clock stays dark for a moment while it loads. Then a rainbow sweeps in from the left over `8888` and keeps flowing while it starts up, followed by ` AP ` (no WiFi saved yet).
 2. On your phone join **RGB-Clock-Setup** (password `rgbclock`). The setup page should
    pop up; otherwise open http://192.168.4.1.
 3. Pick your network, enter the password, save. The clock joins it and shows
@@ -67,7 +71,12 @@ takes, and opens the setup network too after a minute, in case the details chang
 3. Google Home gets it from Home Assistant, not from the clock.
 
 Home Assistant gets: on/off, brightness, colour, pattern, speed, display mode, night
-dimming, timer, stopwatch, scenes such as *Clock timer 5 minutes*, and firmware updates.
+mode, cycle mode and its interval, timer, stopwatch, scenes such as *Clock timer 5
+minutes*, a scene per favourite (*Clock Movie Night*), and firmware updates.
+
+In Google Home, cycle mode and night mode are switches and favourites are scenes, once
+they are shared with Google and synced. Google has no number controls, so the cycle
+interval is only in Home Assistant and on the clock's page.
 
 ## Updating from GitHub
 

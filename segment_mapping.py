@@ -11,6 +11,8 @@
 #
 # Note: MicroPython has no `enum` module, so Segment is a plain class of ints.
 
+import math
+from array import array
 import config
 
 
@@ -160,6 +162,9 @@ class Layout:
                        (with COLON_STYLE "line" both hold every colon LED)
     pos_x / pos_y   -> bytearray, 0..255 visual position of every LED,
                        used for gradients and rainbow effects
+    rad / ang       -> the same, as distance from and angle around the centre
+    pos             -> 0..255 along the strip inside each digit / the colon
+    group           -> 0=D1, 1=D2, 2=colon, 3=D3, 4=D4
     led_count       -> total strip length needed
     """
 
@@ -243,7 +248,14 @@ class Layout:
             grp[i] = 2
         self.group = grp
 
+        rad = bytearray(self.led_count)
+        ang = bytearray(self.led_count)
+        maxr = math.sqrt(width * width + _HEIGHT * _HEIGHT) / 2
+
         def put(i, vx, vy):
+            dx, dy = vx - width / 2, vy - _HEIGHT / 2
+            rad[i] = min(255, int(math.sqrt(dx * dx + dy * dy) * 255 / maxr))
+            ang[i] = int((math.atan2(dy, dx) / (2 * math.pi) + 1.0) * 256) & 255
             px[i] = min(255, max(0, int(vx / width * 255)))
             py[i] = min(255, max(0, int(vy / _HEIGHT * 255)))
 
@@ -281,6 +293,21 @@ class Layout:
 
         self.pos_x = px
         self.pos_y = py
+        self.rad = rad
+        self.ang = ang
+
+        self.pos = bytearray(self.led_count)
+        colon = list(self.colon_upper)
+        if self.colon_upper is not self.colon_lower:
+            colon += self.colon_lower
+        for leds in [sorted(i for seg in d for i in seg) for d in self.digits] + [colon]:
+            for k, i in enumerate(leds):
+                self.pos[i] = k * 256 // len(leds)
+
+        # What leds.py needs to know: one data pin with every LED on it.
+        self.n = self.led_count
+        self.outputs = [{"pin": config.LED_PIN, "sm": 0, "start": 0,
+                         "count": self.led_count, "max_ma": config.MAX_CURRENT_MA}]
 
     def leds_by_id(self, sid):
         """LED indices for a playground segment id:
@@ -328,7 +355,7 @@ class Layout:
             out.extend(self.colon_upper)
         if colon_lower and self.colon_lower is not self.colon_upper:
             out.extend(self.colon_lower)
-        return out
+        return array("H", out)
 
 
 # ------------------------------------------------------------------ preview
