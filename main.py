@@ -94,7 +94,10 @@ async def main():
     started = ticks_ms()
     print("[boot] RGB Clock starting")
     if machine.reset_cause() == machine.WDT_RESET:
-        log("rebooted by watchdog (the program had frozen)")
+        # The chip reports an ordinary software restart the same way.
+        log("restarted by the program (reboot button, update, crash) or the watchdog")
+    else:
+        log("started after power was off or dipped (or the reset pin)")
     s = settings.load()
     display = ClockDisplay()
     app = ClockApp(display, s)
@@ -131,8 +134,9 @@ async def main():
 
     # Extras: never in the way of the clock
     try:
-        from ota import Updater
-        app.updater = Updater(lambda: wifi.state == "connected", app.flush)
+        from updater import Updater
+        app.updater = Updater(lambda: wifi.state == "connected", app.flush,
+                              lambda: app.settings["tz"])
         asyncio.create_task(app.updater.run(lambda: render_errors == 0))
         print("[boot] firmware:", app.updater.installed_name())
     except Exception as e:

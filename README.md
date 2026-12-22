@@ -24,7 +24,7 @@ See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
 | `settings.py` | Saves preferences (`settings.json`) and WiFi credentials (`wifi.json`) |
 | `wifi_manager.py` | Joins WiFi, or broadcasts a setup network with a captive-portal DNS |
 | `ha_link.py` / `homeassistant.py` | Home Assistant: MQTT client + auto-discovery / what the clock offers |
-| `boot.py` / `ota.py` / `ca_certs.py` | GitHub updates: safe swap at start-up, download, GitHub's certificates |
+| `boot.py` / `updater.py` / `ca_certs.py` | GitHub updates: safe swap at start-up, download, GitHub's certificates |
 | `web_server.py` | Setup page and control page |
 | `main.py` | Runs on boot and ties it all together |
 | `test_wiring.py` | Run manually to light each segment in turn and check the wiring |
@@ -74,10 +74,13 @@ dimming, timer, stopwatch, scenes such as *Clock timer 5 minutes*, and firmware 
 The files of this folder are the top level of a **public** GitHub repo, named in
 `config.py` (`GITHUB_REPO = "user/repo"`). To update: push to `main`, then press
 **Check for updates** → **Update now** on the web page, or **Install** in Home
-Assistant. Nothing updates by itself.
+Assistant. The Pico never checks or updates by itself, so Home Assistant only shows
+an update after you pressed **Check for updates**.
 
-- The Pico compares every program file with the repo by checksum and downloads only
-  what differs. It checks each download before touching anything.
+- A check downloads the repo as one compressed file (about 90 KB) and compares every
+  program file by checksum. **Update now** installs only what differs, from that file.
+- Each check is 1 request to GitHub, or 2 when there is an update (the second gets its
+  description). The page shows when the last check was, and how many there have been.
 - `boot.py` swaps the files in at the restart. The new version must run without
   errors and be on WiFi for 30 seconds within 3 minutes. If it doesn't manage that in
   two starts, the old version is put back.

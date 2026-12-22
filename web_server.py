@@ -286,6 +286,7 @@ EXTRAS_HTML = """
 <p id='hamsg' style='opacity:.7'>Leave the address empty to switch this off.</p></section>
 
 <section><h2>Software update</h2><p id='upst' style='opacity:.7'></p>
+<p id='upchk' style='opacity:.7'></p>
 <div class='row'><button id='upcheck' class='sec'>Check for updates</button>
 <button id='upgo' style='display:none'>Update now</button></div></section>
 <script>
@@ -300,14 +301,15 @@ window.paintExtras=function(s){
   $('hapass').placeholder=h.host?'saved (unchanged)':''}
  if(u){const n=u.changed?u.changed.length:0;let t='Installed: '+u.installed_name+(u.installed?' ('+u.installed.date+')':'')+'. ';
   if(!u.repo)t+='No GitHub repo set in config.py yet.';
-  else if(u.busy==='checking')t+='Checking GitHub\u2026';
-  else if(u.busy==='downloading')t+='Downloading\u2026 '+u.percent+'%';
+  else if(u.busy==='checking')t+='Downloading from GitHub and comparing\u2026';
+  else if(u.busy==='installing')t+='Installing\u2026 '+u.percent+'%';
   else if(u.busy==='restarting')t+='Restarting with the new version. This page comes back by itself.';
   else if(u.error)t+='Update check failed: '+u.error+'.';
   else if(u.trial)t+='Trying out the new version. It is kept once it has run well for half a minute.';
   else if(n)t+='Update available, '+n+(n===1?' file':' files')+', '+u.latest.date+': "'+u.latest.message.split('\\n')[0]+'"';
   else if(u.changed)t+='Up to date.';
   if(u.failed&&!u.busy)t+=' The last update ('+u.failed.slice(0,7)+') did not start properly, so the previous version was put back.';
+  const k=u.last_check;$('upchk').textContent=k?'Last checked: '+k.time+'. Checks so far: '+k.count+'. The last one made '+k.requests+(k.requests===1?' request':' requests')+' to GitHub.':'Never checked.';
   $('upst').textContent=t;$('upcheck').disabled=!!u.busy||!u.repo||u.trial;$('upgo').disabled=!!u.busy;
   $('upgo').style.display=n&&!u.trial?'':'none'}};
 $('hasave').onclick=async()=>{try{const r=await post('/api/homeassistant',{host:$('hahost').value,port:$('haport').value,user:$('hauser').value,password:$('hapass').value}),j=await r.json();
@@ -403,7 +405,9 @@ class WebServer:
                 if not path.startswith("/api/"):
                     form = _parse_form(raw)
             try:
-                portal = w.get_extra_info("peername")[0].startswith(PORTAL_PREFIX)
+                # (only while that network is on: home networks may use 192.168.4.x as well)
+                portal = self.wifi.ap_on and \
+                    w.get_extra_info("peername")[0].startswith(PORTAL_PREFIX)
             except Exception:
                 portal = False
             if portal:
