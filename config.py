@@ -89,7 +89,10 @@ BOOT_RAINBOW_SPEED = 8           # how fast it flows (patterns use 1..10)
 BOOT_MIN_MS = 3000               # show it at least this long
 
 # ---------------------------------------------------------------- network
-HOSTNAME = "rgbclock"            # try http://rgbclock.local once on WiFi
+# The standard name. Give each Pico its own on its web page ("Name"), not here:
+# an update would put this back.
+DEVICE_NAME = "RGB Clock"        # in Home Assistant
+HOSTNAME = "rgbclock"            # http://rgbclock.local once on WiFi
 AP_SSID = "RGB-Clock-Setup"      # network broadcast when not configured
 AP_PASSWORD = "rgbclock"         # >= 8 chars, or "" for an open network
 WIFI_COUNTRY = "US"              # 2-letter regulatory country code, or None

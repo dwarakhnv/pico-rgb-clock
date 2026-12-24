@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import config
+import naming
 import timekeeping
 import wifi_manager
 from display import PATTERNS
@@ -77,7 +78,7 @@ def setup_page(networks):
 </form></section>
 <p>After saving, the clock joins your WiFi. It shows <b>IP</b> and then the last
 number of its address, e.g. <b>42</b> &rarr; open http://&lt;your network&gt;.42
-(or try http://rgbclock.local).</p>""" % opts)
+(or try http://%s.local).</p>""" % (opts, naming.host()))
 
 
 def done_page(ssid):
@@ -251,6 +252,12 @@ class WebServer:
             app.updater.start("install" if body.get("action") == "install" else "check")
         elif ep == "homeassistant" and app.ha:
             err = app.ha.configure(body)
+        elif ep == "name":
+            err = naming.save(body.get("name"))
+            if not err:
+                self.wifi.rename()
+                if app.ha:
+                    app.ha.renamed()
         elif ep == "forget":
             await self._json(w, {"ok": True})
             await asyncio.sleep(1)

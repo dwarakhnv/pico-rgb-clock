@@ -7,10 +7,12 @@
 #   numbers  Speed, Cycle interval, Timer minutes
 #   buttons  Start / Pause / Cancel timer        sensor  Timer
 #   scenes   "Clock timer 5 minutes" etc., to start one by voice, and one per
-#            favourite: "Clock Movie Night"
+#            favourite: "Clock Movie Night". With an own name that comes first:
+#            "Kitchen Clock Movie Night"
 #   update   Firmware
 
 import json
+import naming
 from display import PATTERN_KEYS
 from ha_link import HaLink
 from settings import hex_to_rgb
@@ -32,7 +34,6 @@ KEY = {NAME[k]: k for k in NAME}
 
 class HomeAssistant(HaLink):
     BASE = "rgbclock"
-    NAME = "RGB Clock"
 
     def __init__(self, app, wifi, updater=None):
         super().__init__(wifi, updater)
@@ -89,11 +90,12 @@ class HomeAssistant(HaLink):
 
     def extras(self):
         # No "device" here: Home Assistant would put its name in front.
+        me = naming.name() if naming.custom() else "Clock"
         for m in TIMER_PRESETS:
             yield "scene", "timer%d" % m, {
-                "name": "Clock timer %d minute%s" % (m, "" if m == 1 else "s"),
+                "name": "%s timer %d minute%s" % (me, m, "" if m == 1 else "s"),
                 "unique_id": "%s_timer%d" % (self.id, m),
-                "command_topic": self.BASE + "/timer_preset/set", "payload_on": str(m),
+                "command_topic": self.id + "/timer_preset/set", "payload_on": str(m),
                 "availability_topic": self.status_topic, "icon": "mdi:timer-outline"}
 
         # One per favourite. None removes unused ones, also those deleted while
@@ -101,8 +103,8 @@ class HomeAssistant(HaLink):
         favs = {f["id"]: f["name"] for f in self.app.settings["favorites"]}
         for i in range(1, max([self.app.MAX_FAVORITES] + list(favs)) + 1):
             yield "scene", "fav%d" % i, {
-                "name": "Clock " + favs[i], "unique_id": "%s_fav%d" % (self.id, i),
-                "command_topic": self.BASE + "/favorite/set", "payload_on": str(i),
+                "name": me + " " + favs[i], "unique_id": "%s_fav%d" % (self.id, i),
+                "command_topic": self.id + "/favorite/set", "payload_on": str(i),
                 "availability_topic": self.status_topic,
                 "icon": "mdi:star"} if i in favs else None
 

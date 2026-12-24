@@ -36,6 +36,8 @@ button.pri{background:#2563eb}button.warn{background:#991b1b}
 
 <section>
   <div class="row" style="margin:0"><button id="power">Power</button><button id="nightbtn">Night mode</button><button id="cycbtn">Cycle</button></div>
+  <label class="chk"><input type="checkbox" id="always_on"> Always On</label>
+  <p class="hint" id="aohint" style="margin:4px 0 0">Nothing can turn the display off: not Google or Home Assistant, not the Power button, not night mode.</p>
   <p id="nb"></p>
   <label for="brightness">Brightness <span id="bv"></span></label><input type="range" id="brightness" min="1" max="100">
   <label for="pattern">Pattern</label><select id="pattern"></select>
@@ -90,6 +92,7 @@ button.pri{background:#2563eb}button.warn{background:#991b1b}
     <div><label for="n_end">To</label><input type="time" id="n_end"></div>
   </div>
   <label class="chk"><input type="checkbox" id="n_on"> Display on during the night</label>
+  <p class="hint" id="n_ao" style="margin:4px 0">Always On keeps it on at night too, with the look below.</p>
   <div id="nlook">
     <label for="n_brightness">Brightness <span id="n_bv"></span></label><input type="range" id="n_brightness" min="1" max="100">
     <label for="n_pattern">Pattern</label><select id="n_pattern"></select>
@@ -137,6 +140,14 @@ button.pri{background:#2563eb}button.warn{background:#991b1b}
   <div class="row"><input type="text" id="pgText" maxlength="5" placeholder="12:34" aria-label="Text">
   <label class="chk" style="margin:0"><input type="checkbox" id="pgColon" checked> colon</label><button id="pgShow">Show text</button></div>
   <p class="hint">Moving patterns are a still picture here; on the clock they move.</p>
+</section>
+
+<section>
+  <h2>Name</h2>
+  <div class="row"><input type="text" id="dname" maxlength="30" aria-label="Name" autocapitalize="words" autocorrect="off">
+  <button id="dsave" class="pri" style="flex:0 0 auto;width:auto">Save</button></div>
+  <p class="hint" id="dprev"></p>
+  <p class="hint" id="dmsg">Used for the web address and in Home Assistant. Give every Pico its own. Leave it empty for the standard name.</p>
 </section>
 
 <section>
@@ -193,6 +204,8 @@ function paint(){
   $('disp').textContent=ST.text.slice(0,2).replace(/ /g,'\u00a0')+(ST.colon?':':'\u00a0')+ST.text.slice(2).replace(/ /g,'\u00a0');
   document.querySelectorAll('#modes button').forEach(b=>b.className=ST.mode===b.dataset.m?'on':'');
   $('power').textContent=S.on?'Power: on':'Power: off';$('power').className=S.on?'on':'';
+  $('always_on').checked=O.always_on;$('power').disabled=O.always_on;$('power').title=O.always_on?'Turn off Always On first':'';
+  $('n_on').disabled=O.always_on;$('n_ao').style.display=O.always_on?'':'none';
   for(const k of ['brightness',...STYLE])put(k,S[k]);
   $('bv').textContent=S.brightness+'%';$('sv').textContent=S.speed;
   $('dirbox').style.display=DIRS.includes(S.pattern)?'':'none';
@@ -201,7 +214,7 @@ function paint(){
   $('nb').style.display=a?'block':'none';
   $('nb').textContent='Night mode is on'+(N.enabled&&ST.time?' until '+N.end:' until you turn it off')+
     '. Changes you make in this box now last until it ends, then your normal look comes back.';
-  $('n_enabled').checked=N.enabled;$('n_on').checked=N.on;$('nlook').style.display=N.on?'':'none';
+  $('n_enabled').checked=N.enabled;$('n_on').checked=N.on;$('nlook').style.display=N.on||O.always_on?'':'none';
   for(const k of ['start','end','brightness',...STYLE])put('n_'+k,N[k]);
   $('n_bv').textContent=N.brightness+'%';$('n_sv').textContent=N.speed;
   $('nstyle').style.display=N.pattern==='same'?'none':'';$('n_dirbox').style.display=DIRS.includes(N.pattern)?'':'none';
@@ -285,7 +298,7 @@ for(const [pre,f] of [['',set],['n_',setN]]){
 for(const k of ['enabled','on'])$('n_'+k).onchange=e=>setN({[k]:e.target.checked});
 for(const k of ['start','end'])$('n_'+k).onchange=e=>{if(e.target.value)setN({[k]:e.target.value})};
 $('tz').onchange=e=>setO({tz:e.target.value});$('hour_format').onchange=e=>setO({hour_format:+e.target.value});
-for(const k of ['leading_zero','colon_blink'])$(k).onchange=e=>setO({[k]:e.target.checked});
+for(const k of ['leading_zero','colon_blink','always_on'])$(k).onchange=e=>setO({[k]:e.target.checked});
 
 // ---- timer, stopwatch
 document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>act('mode',{mode:b.dataset.m}));
@@ -326,9 +339,29 @@ $('pgShow').onclick=()=>{const g=INFO.layout.glyphs,t=($('pgText').value.replace
   for(let d=0;d<4;d++){const c=t[d],m=g[c]??g[c.toUpperCase()]??g[c.toLowerCase()]??0;for(let s=0;s<7;s++)if(m&(1<<s))seg('d'+d+'s'+s,true)}
   if($('pgColon').checked)ids.filter(i=>i[0]==='c').forEach(i=>seg(i,true));sendPlay()};
 
+// ---- name
+const toHost=s=>s.toLowerCase().replace(/'/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+let nameFilled=false;
+function preview(){const w=ST&&ST.wifi;if(!w)return;
+  const n=$('dname').value.trim().replace(/\.local$/i,''),h=!n||n===w.default_name?w.default_host:toHost(n);
+  $('dprev').textContent=h?'Address: http://'+h+'.local':'Use at least one letter (a-z) or number.'}
+function paintName(){const w=ST.wifi;if(!w||!w.name)return;
+  document.title=w.name;document.querySelector('h1').textContent=w.name;
+  if(!nameFilled){nameFilled=true;$('dname').value=w.name}
+  $('dname').placeholder=w.default_name;preview()}
+$('dname').oninput=preview;
+function named(){const w=ST.wifi,u='http://'+w.hostname+'.local',m=$('dmsg');
+  m.textContent='Saved. It rejoins your WiFi now. In about 20 seconds open ';
+  for(const x of w.ip?[u,'http://'+w.ip]:[u]){const a=document.createElement('a');a.href=x;a.textContent=x;a.style.color='#93c5fd';if(m.children.length)m.append(' or ');m.append(a)}
+  m.append('. Home Assistant gets the new name by itself.')}
+$('dsave').onclick=async()=>{
+  const e=await act('name',{name:$('dname').value});if(e){$('dmsg').textContent=e;return}
+  nameFilled=false;paintName();named()};
+
 // ---- Home Assistant, update, WiFi
 let haFilled=false;
 function paintRest(){
+  paintName();
   const h=ST.ha,u=ST.update,w=ST.wifi||{};
   $('net').textContent=w.state==='connected'?w.ssid+' · '+w.ip:'WiFi: '+(w.state||'starting');
   $('wifi').textContent=w.state==='connected'?'Connected to '+w.ssid+' at '+w.ip+' (http://'+w.hostname+'.local).':'Not on WiFi ('+(w.state||'starting')+(w.error?', '+w.error:'')+').';

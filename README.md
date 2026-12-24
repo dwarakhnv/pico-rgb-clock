@@ -13,6 +13,8 @@
 4. **Night mode** has its own brightness, pattern, speed and colours, or keeps the daytime pattern and only dims. Changes made while it is on last until it ends. The button switches it by hand until the schedule next starts or ends.
 5. **Cycle mode** switches between a list of patterns and favourites, every X minutes or hours. Something you pick by hand stays for one full turn, then the cycle carries on. It waits during night mode, in the playground and while the display is off.
 
+6. **Always On**: while ticked, nothing turns the display off: not Home Assistant, not Google, not the Power button, not night mode. Untick it on the web page to be able to turn it off again. Only the web page can change it.
+
 ## Wiring
 See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
 
@@ -26,6 +28,7 @@ See [WIRING.md](WIRING.md) (ASCII diagrams + a Mermaid diagram).
 | `clock_app.py` | Clock, timer, stopwatch, status messages, favourites, night mode, cycle mode |
 | `timekeeping.py` | NTP sync, timezone table, US/EU/AU/NZ daylight-saving rules |
 | `settings.py` | Saves preferences (`settings.json`) and WiFi credentials (`wifi.json`) |
+| `naming.py` | The name of this Pico: `.local` address and Home Assistant |
 | `wifi_manager.py` | Joins WiFi, or broadcasts a setup network with a captive-portal DNS |
 | `ha_link.py` / `homeassistant.py` | Home Assistant: MQTT client + auto-discovery / what the clock offers |
 | `boot.py` / `updater.py` / `ca_certs.py` | GitHub updates: safe swap at start-up, download, GitHub's certificates |
@@ -78,6 +81,17 @@ In Google Home, cycle mode and night mode are switches and favourites are scenes
 they are shared with Google and synced. Google has no number controls, so the cycle
 interval is only in Home Assistant and on the clock's page.
 
+## Several Picos on one network
+
+Give each its own **Name** on its web page, e.g. *Kitchen Clock*. That one name is
+used for the address (`http://kitchen-clock.local`) and for the device in Home
+Assistant. Its scenes start with it too. It is kept in `name.json` on the Pico, so
+updates don't touch it. Two new Picos running this project both start as
+`rgbclock.local`: open them by IP address first and name them.
+
+Give the Pico a fixed address in your router as well: `.local` names don't work on
+every device and network, the IP address does.
+
 ## Updating from GitHub
 
 The files of this folder are the top level of a **public** GitHub repo, named in
@@ -94,7 +108,7 @@ an update after you pressed **Check for updates**.
   errors and be on WiFi for 30 seconds within 3 minutes. If it doesn't manage that in
   two starts, the old version is put back.
 - Never updated this way: `boot.py`,
-  MicroPython itself, and `wifi.json` / `mqtt.json` / `settings.json`, which stay on
+  MicroPython itself, and `wifi.json` / `mqtt.json` / `settings.json` / `name.json`, which stay on
   the Pico and must never be committed.
 - Files deleted from the repo stay on the Pico, unused.
 - Editing `config.py` on the Pico only? The next update overwrites it. Change it in

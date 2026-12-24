@@ -10,6 +10,9 @@
 #
 # Cycle mode changes the normal look every so often. It waits while night mode
 # is active, while the display is off and in the playground.
+#
+# Always On: "on" is then True in every look, and requests to turn it off are
+# ignored, wherever they come from.
 
 import config
 import settings as settings_mod
@@ -284,6 +287,11 @@ class ClockApp:
         """Apply a dict of changes to the look. Unknown keys and bad values are
         ignored. During night mode they last until it ends.
         fav: the id, when d comes from a favourite."""
+        if self.settings["always_on"] and "on" in d and not d["on"]:
+            print("Always On: not turning off")
+            d = dict(d)
+            del d["on"]
+            d.pop("brightness", None)       # "off" may come with brightness 0
         done = _apply_look(self.look(), d)
         if self.live is None:
             self._cycle_changed(done, fav)
@@ -291,7 +299,7 @@ class ClockApp:
         self.display.apply(self.look())
 
     def set_options(self, d):
-        """Time zone and how the time is shown."""
+        """Time zone, how the time is shown, and Always On."""
         s = self.settings
         if timekeeping.is_timezone(d.get("tz")):
             s["tz"] = d["tz"]
@@ -300,6 +308,13 @@ class ClockApp:
         for k in ("leading_zero", "colon_blink"):
             if k in d:
                 s[k] = bool(d[k])
+        if "always_on" in d and bool(d["always_on"]) != s["always_on"]:
+            s["always_on"] = bool(d["always_on"])
+            if s["always_on"]:
+                self.day["on"] = True
+            if self.live is not None:       # "off during the night" counts again
+                self.live["on"] = self._night_look()["on"]
+            self.display.apply(self.look())
         self._changed()
         self.tick_night(force=True)
 
@@ -368,6 +383,8 @@ class ClockApp:
         if look["pattern"] not in PATTERN_FN:           # "same"
             for k in STYLE_KEYS:
                 look[k] = self.day[k]
+        if s["always_on"]:
+            look["on"] = True
         return look
 
     def night_config(self):
@@ -723,7 +740,8 @@ class ClockApp:
             clock = "%02d:%02d" % timekeeping.local_hms(s["tz"])[:2]
         return {
             "settings": {k: look[k] for k in LOOK_KEYS},
-            "options": {k: s[k] for k in ("tz", "hour_format", "leading_zero", "colon_blink")},
+            "options": {k: s[k] for k in ("tz", "hour_format", "leading_zero", "colon_blink",
+                                          "always_on")},
             "favorites": s["favorites"],
             "night": {"active": self.live is not None,
                       "manual": self._manual is not None,

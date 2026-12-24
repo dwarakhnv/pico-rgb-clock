@@ -18,6 +18,9 @@ DEFAULTS = {
     "color2": "#0050ff",
     "gradient_dir": "horizontal",   # horizontal | vertical
     "brightness": 40,           # 1..100 %
+    # Always On: nothing can turn the display off, not Home Assistant, not
+    # Google, not the Power button and not night mode.
+    "always_on": False,
     # Night mode: this look replaces the normal one between night_start and
     # night_end (local time). Pattern "same" = the normal pattern, speed and
     # colours, only with the night brightness.
